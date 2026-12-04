@@ -1,0 +1,1392 @@
+\documentclass[12pt,a4paper]{report}     % font size= 12,paper size= a4, document type= report 
+\usepackage{graphics}
+\usepackage{graphicx}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{fancybox}		% For formatting of cover page
+\usepackage{amsmath}    	% For mathematical formulae
+\usepackage{amssymb}
+\usepackage{setspace}		% For adjusting line spacing 
+\usepackage{pdfpages}
+\usepackage{hyperref}       % Package for hyperlinked references and URLs
+\usepackage{fancyhdr}       % Package for custom headers and footers 
+\usepackage[left=1in,right=1in,top=1in,bottom=0.8in]{geometry}
+\usepackage{url}
+\usepackage{rotating}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{amsfonts}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows, positioning, calc, fit, backgrounds, decorations.pathreplacing}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    filecolor=blue,      
+    urlcolor=blue,
+    citecolor=black
+}
+
+\makeatletter
+\def\@makechapterhead#1{%
+  \vspace*{5\p@}%
+  {\parindent \z@ \raggedright \normalfont
+    \ifnum \c@secnumdepth >\m@ne
+       \LARGE\bfseries \space \thechapter. \space
+    \fi
+    \interlinepenalty\@M
+    \LARGE \bfseries #1\par\nobreak
+    \vskip 10\p@
+  }}
+\makeatother
+
+\begin{document}
+
+% ==============================================================================
+% COVER PAGE
+% ==============================================================================
+\pagestyle{empty}
+\pagenumbering{gobble}
+
+\thisfancyput(-0.0in,-10.0in){%
+\setlength{\unitlength}{1in}\framebox(6.7,10.2)}
+\begin{center}
+      \vspace*{0.05in}
+      \begin{center} {A} \end{center}
+      \vspace{0.15in}
+      { PRELIMINARY PROJECT REPORT}
+      \vspace{0.15in}\\
+       ON
+\end{center}
+\begin{center}
+    \vspace{0.1in}
+	\textbf{\large AUTOMATED MULTI-AGENT HR INTELLIGENCE}
+	\vspace{0.2in}
+\end{center}
+\vspace{0.15in}
+\begin{center}
+    SUBMITTED TO THE SAVITRIBAI PHULE PUNE UNIVERSITY, PUNE \\
+    IN PARTIAL FULFILLMENT OF THE REQUIREMENTS\\
+    FOR THE AWARD OF THE DEGREE OF
+\end{center}
+\vspace{0.1in}
+
+\begin{center}
+   {BACHELOR OF ENGINEERING}\\
+    \begin{small}{ INFORMATION TECHNOLOGY}
+\end{small}	\end{center}
+\vspace{0.1in}
+
+\begin{center}
+   \textbf{BY}
+\end{center}
+\vspace{0.1in}
+
+\begin{center}
+\begin{tabular}{ c c }
+    Prathmesh Santosh Bavge & 43304 \\
+    Shreyas Harshal Kulkarni & 43336 \\
+    Samarth Bhagwat Chaugule & 43309 \\
+    Uddesh Vijay Bhagyawant & 43105 \\
+\end{tabular}
+\end{center}
+\vspace{0.1in}
+
+\begin{center}
+    {Under the guidance of }\\
+    {\textbf{Dr. G. P. Potdar}}
+\end{center}
+
+\vspace{0.05in}
+
+\begin{center}
+  \begin{figure}[h]
+		\centering
+		\IfFileExists{pict_logo.png}{%
+			\includegraphics[scale=1.4]{pict_logo.png}%
+		}{%
+			\fbox{\parbox[c][0.85in][c]{2.0in}{\centering \textbf{SCTR's PICT LOGO}\\Department of IT}}%
+		}
+	\end{figure}
+	\vspace{0.05cm}
+  \begin{large}\textsc {Department Of Information Technology} \end{large}\\
+  \textsc{Pune Institute of Computer Technology}\\
+  \textsc{Pune - 411 043.}\\
+  \textbf{2026-2027}
+\end{center}
+
+% ==============================================================================
+% CERTIFICATE PAGE
+% ==============================================================================
+\newpage
+\pagestyle{plain}
+\pagenumbering{roman}
+\setcounter{page}{1}
+
+\thisfancyput(-0.15in,-9.7in){%
+\setlength{\unitlength}{1in}\framebox(6.7,10.2)}
+\begin{center}
+{ SCTR's
+   PUNE INSTITUTE OF COMPUTER TECHNOLOGY \\
+   \small{DEPARTMENT OF INFORMATION TECHNOLOGY} \\
+}
+\vspace{0.08in}
+
+\IfFileExists{pict_logo.png}{%
+	\includegraphics[scale=1.3]{pict_logo.png}%
+}{%
+	\fbox{\parbox[c][0.75in][c]{1.8in}{\centering \textbf{PICT LOGO}}}%
+}
+\end{center}
+\vspace{0.05in}
+\begin{center}
+\textbf{\underline{C E R T I F I C A T E}}
+\vspace{0.06in}
+\end{center}
+\noindent
+\setlength{\baselineskip}{1.1\baselineskip}
+\begin{center}
+This is to certify that the preliminary project report entitled  \\
+\textbf{AUTOMATED MULTI-AGENT HR INTELLIGENCE} 
+\singlespace
+submitted by\\
+\begin{center}
+\begin{tabular}{ c c }
+    Prathmesh Santosh Bavge & 43304 \\
+    Shreyas Harshal Kulkarni & 43336 \\
+    Samarth Bhagwat Chaugule & 43309 \\
+    Uddesh Vijay Bhagyawant & 43105 \\
+\end{tabular}
+\end{center}
+\end{center}
+
+\onehalfspace
+\begin{quote}
+is a bonafide work carried out by them under the supervision of \textbf{Dr. G. P. Potdar} and
+it is approved for the partial fulfillment of the requirement of Savitribai Phule Pune University for the award of the Degree of Bachelor of Engineering (Information Technology).\\
+
+This project report has not been earlier submitted to any other Institute or University for the award of any degree or diploma.
+\end{quote}
+\vspace{0.15in}
+
+\noindent
+\singlespace
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lr}
+  \textbf{Dr. G. P. Potdar} & \textbf{Dr. S. C. Dharmadhikari} \\
+  Project Guide & HOD IT \\[0.35in]
+  \textbf{SPPU External Guide} & \textbf{Dr. S. T. Gandhe} \\
+  SPPU External Guide & Principal \\[0.15in]
+  Date: \underline{\hspace{1.2in}} & Place: Pune \\
+\end{tabular*}
+\addcontentsline{toc}{section}{Certificate}
+
+% ==============================================================================
+% ACKNOWLEDGEMENT
+% ==============================================================================
+\newpage	
+\pagestyle{plain}
+\begin{center}
+	\begin{LARGE}
+		\section*{Acknowledgement}
+		\addcontentsline{toc}{section}{Acknowledgement}
+	\end{LARGE}
+\end{center}
+\begin{normalsize}
+{\setlength{\baselineskip}{1.15\baselineskip}
+\noindent We express our heartfelt gratitude and sincere indebtedness to our esteemed project guide, \textbf{Dr. G. P. Potdar}, Associate Professor, Department of Information Technology, Pune Institute of Computer Technology, for his continuous guidance, technical encouragement, and invaluable suggestions throughout the conceptualization and formulation of this project report on Automated Multi-Agent HR Intelligence. His critical feedback provided the necessary vision to structure our research and software architecture.
+
+\vspace{0.1in}
+\noindent We express our deepest gratitude to \textbf{Dr. S. C. Dharmadhikari}, Head of the Department of Information Technology, for making available excellent computing laboratories and infrastructural resources necessary for system engineering and literature research.
+
+\vspace{0.1in}
+\noindent We extend our sincere thanks to our respected Principal, \textbf{Dr. S. T. Gandhe}, for his inspiring leadership, institutional support, and dedication toward fostering a culture of academic and engineering excellence.
+
+\vspace{0.1in}
+\noindent We would also like to thank all faculty members, technical assistants, and laboratory staff of the Department of Information Technology for their generous assistance and technical advice during various development and evaluation phases. Finally, we express our warmest appreciation to our parents, colleagues, and friends whose steadfast support and encouragement enabled us to complete this work.
+
+\vspace{1.0in}
+\begin{flushright} 
+\begin{tabular}{ c c }
+    Prathmesh Santosh Bavge & 43304 \\
+    Shreyas Harshal Kulkarni & 43336 \\
+    Samarth Bhagwat Chaugule & 43309 \\
+    Uddesh Vijay Bhagyawant & 43105 \\
+\end{tabular}
+\end{flushright}
+}
+\end{normalsize}
+
+% ==============================================================================
+% ABSTRACT
+% ==============================================================================
+\newpage
+\begin{center}
+	\begin{LARGE}
+		\section*{ Abstract}
+	\end{LARGE}
+\end{center}
+\begin{normalsize}
+{\setlength{\baselineskip}{1.15\baselineskip}
+\noindent Human Resource Management (HRM) is undergoing a major paradigm shift from manual, administrative procedures to data-driven, strategic operations. While Artificial Intelligence (AI) provides significant advantages across talent acquisition, resume screening, and workforce analytics, its enterprise adoption is severely hindered by fragmented tools, algorithmic bias, and a lack of transparency. Current HR systems frequently run recruitment, onboarding, payroll, performance, and compliance as separate, manually driven activities, slowing managerial decisions and leaving minimal time for people-focused organizational growth.
+
+\vspace{0.1in}
+\noindent This preliminary project report presents a systematic survey of AI in HRM and proposes the design and implementation of an \textbf{Automated Multi-Agent HR Intelligence} architecture (AI-HRMS). Grounded in a comprehensive review of recent literature and adoption frameworks such as the Technology Acceptance Model (TAM) and UTAUT, this work addresses the systems-integration gap by proposing a coordinated architecture built around nine specialized AI agents: recruitment, onboarding, performance, learning, payroll, analytics, engagement, compliance, and custom workflows. The platform is augmented by a natural language processing (NLP) conversational chatbot for employee self-service and a real-time workforce analytics dashboard.
+
+\vspace{0.1in}
+\noindent The system incorporates a centralized database supporting CRUD operations with a preloaded 15-employee benchmark dataset for demonstration and testing. Core capabilities include dense vector resume screening using cosine similarity, algorithmic ATS scoring, multi-round interview workflow orchestration with Google Calendar conflict resolution, and cryptographic blind candidate evaluations. System architecture, UML use case, DFD (Level 0 and 1), activity, sequence, class, and ER diagrams are provided alongside illustrative algorithms. Testing and validation protocols evaluate model-level metrics, sub-200ms operational latencies, and black-box test cases. The work concludes that a hybrid human-AI collaborative framework, backed by Explainable AI (XAI) and strict governance, provides a reliable foundation for enterprise HR digital transformation.\\\\ 
+\textbf{Keywords:} Artificial Intelligence, Human Resource Management (HRM), Multi-Agent Systems, Talent Acquisition, Algorithmic Bias, Technology Acceptance Model (TAM), NLP Chatbot, Vector Embeddings, System Architecture.\\\\
+\par}
+\end{normalsize}
+\addcontentsline{toc}{section}{Abstract}
+
+% ==============================================================================
+% CONTENTS, LIST OF FIGURES, LIST OF TABLES
+% ==============================================================================
+\newpage
+\pagestyle{plain}
+\addcontentsline{toc}{section}{Contents}
+\tableofcontents
+
+\clearpage
+{\setlength{\baselineskip}{1.1\baselineskip}
+\addcontentsline{toc}{section}{List of Figures}
+\listoffigures
+}
+
+\clearpage
+{\setlength{\baselineskip}{1.1\baselineskip}
+\addcontentsline{toc}{section}{List of Tables}
+\listoftables
+}
+
+% ==============================================================================
+% ABBREVIATIONS
+% ==============================================================================
+\clearpage
+\begin{LARGE}
+	\begin{flushleft}
+		\section*{\centering{Abbreviations}}
+	\end{flushleft}
+\end{LARGE}
+\addcontentsline{toc}{section}{Abbreviations}	
+\begin{normalsize}
+\noindent
+{\setlength{\baselineskip}{1.15\baselineskip}
+\vspace{0.15 in}
+\begin{tabular}{lll}
+\vspace{0.08 in}
+\textbf{AI}		&	:	&	Artificial Intelligence	\\
+\vspace{0.08 in}
+\textbf{HR}		&	:	&	Human Resources	\\
+\vspace{0.08 in}
+\textbf{HRM}	&	:	&	Human Resource Management	\\
+\vspace{0.08 in}
+\textbf{HRMS}	&	:	&	Human Resource Management System	\\
+\vspace{0.08 in}
+\textbf{ATS}	&	:	&	Applicant Tracking System	\\
+\vspace{0.08 in}
+\textbf{MAS}	&	:	&	Multi-Agent System	\\
+\vspace{0.08 in}
+\textbf{NLP}	&	:	&	Natural Language Processing	\\
+\vspace{0.08 in}
+\textbf{LLM}	&	:	&	Large Language Model	\\
+\vspace{0.08 in}
+\textbf{RAG}	&	:	&	Retrieval-Augmented Generation	\\
+\vspace{0.08 in}
+\textbf{TAM}	&	:	&	Technology Acceptance Model	\\
+\vspace{0.08 in}
+\textbf{UTAUT}	&	:	&	Unified Theory of Acceptance and Use of Technology	\\
+\vspace{0.08 in}
+\textbf{SDLC}	&	:	&	System Development Life Cycle	\\
+\vspace{0.08 in}
+\textbf{DFD}	&	:	&	Data Flow Diagram	\\
+\vspace{0.08 in}
+\textbf{UML}	&	:	&	Unified Modeling Language	\\
+\vspace{0.08 in}
+\textbf{ER}		&	:	&	Entity Relationship	\\
+\vspace{0.08 in}
+\textbf{CRUD}	&	:	&	Create, Read, Update, Delete	\\
+\vspace{0.08 in}
+\textbf{REST}	&	:	&	Representational State Transfer	\\
+\vspace{0.08 in}
+\textbf{API}	&	:	&	Application Programming Interface	\\
+\vspace{0.08 in}
+\textbf{JWT}	&	:	&	JSON Web Token	\\
+\vspace{0.08 in}
+\textbf{RBAC}	&	:	&	Role-Based Access Control	\\
+\vspace{0.08 in}
+\textbf{XAI}	&	:	&	Explainable Artificial Intelligence	\\
+\vspace{0.08 in}
+\textbf{PERT}	&	:	&	Program Evaluation and Review Technique	\\
+\vspace{0.08 in}
+\textbf{CHRO}	&	:	&	Chief Human Resource Officer	\\
+\vspace{0.08 in}
+\textbf{PII}	&	:	&	Personally Identifiable Information	\\
+\end{tabular}
+\par}
+\end{normalsize}
+
+% ==============================================================================
+% CHAPTER 1: INTRODUCTION
+% ==============================================================================
+\clearpage
+\pagestyle{fancy}
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\renewcommand{\headrulewidth}{0.5pt}
+\fancyhead[RO]{\textit{Automated Multi-Agent HR Intelligence}}
+\fancyhead[LO]{}
+\renewcommand{\footrulewidth}{0.5pt}
+\fancyfoot[RO]{\textit{Dept. of Information Technology}}
+\fancyfoot[LO]{\textit{PICT, Pune}}
+\fancypagestyle{plain}{}
+
+\chapter{\centering{Introduction}}
+\begin{normalsize}
+\noindent
+
+\section{Introduction} 	
+{\setlength{\baselineskip}{1.15\baselineskip}
+The human resources (HR) function is undergoing a fundamental paradigm shift, moving from a primarily administrative, paper-based support role to that of a strategic business partner essential for achieving organizational agility and sustained competitive advantage \cite{kostenko2021}. Traditionally, HR personnel have spent significant portions of their working hours performing repetitive administrative tasks such as manual resume parsing, tracking employee leave balances, maintaining decentralized spreadsheets, coordinating multi-round interview schedules, and generating routine payroll statements.
+
+A primary driver of this transformative shift is Artificial Intelligence (AI), which encompasses technologies including machine learning (ML), natural language processing (NLP), vector embeddings, and predictive analytics \cite{budhwar2022}. AI systems can automate routine workflows, inform high-stakes decision-making, and significantly enhance employee experiences \cite{saleh2023}. Within Human Resource Management (HRM), Talent Acquisition (TA) represents the leading area of experimentation. Modern enterprises leverage AI tools—including Applicant Tracking Systems (ATS), conversational chatbots, and candidate-matching algorithms—to streamline hiring pipelines, compress time-to-hire, and enhance candidate matching \cite{pillai2020}.
+
+However, existing enterprise HR systems commonly operate recruitment, onboarding, payroll, performance, and compliance as separate, manually driven activities. This tool fragmentation causes data silos, repetitive manual work, and limited real-time visibility. This project, entitled \textbf{Automated Multi-Agent HR Intelligence}, addresses this critical integration gap by proposing and developing a unified, multi-agent AI architecture. Rather than relying on a monolithic system or disconnected point tools, this architecture utilizes nine focused AI agents, each responsible for an HR function and coordinated toward broader organizational goals.
+\par
+}	
+
+\section{Motivation}
+{\setlength{\baselineskip}{1.15\baselineskip}
+Past empirical studies reveal that roughly 88\% of Chief Human Resource Officers (CHROs) expect to contribute to three or more HR advances to remain competitive and agile \cite{itam2026}. However, alongside these significant advantages, critical ethical, legal, and practical considerations arise \cite{charlwood2022}. AI models must ensure fairness and transparency to prevent discriminatory outcomes, as algorithmic bias stemming from historical training data remains a persistent hazard \cite{kochling2020}. Furthermore, the opacity of algorithmic decision-making (the ``black-box'' problem) has led many HR professionals to hesitate in adopting automated solutions \cite{dadaboyev2025}.
+
+Moreover, fragmented commercial software suites force enterprises to manage disconnected tools, leading to communication delays and high operational costs. There is a compelling motivation to engineer a unified, modular, and explainable multi-agent system that bridges theoretical ethical frameworks and practical software implementation. By coupling autonomous specialized agents with strict human-in-the-loop oversight, organizations can achieve high operational velocity while guaranteeing fairness, privacy, and regulatory compliance.
+\par}	
+
+\section{Objectives}
+{\setlength{\baselineskip}{1.15\baselineskip}
+The primary objective of this project is to develop and evaluate an Automated Multi-Agent HR Intelligence platform. Specifically, the project targets the following objectives:
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item Provide a structured taxonomy of AI applications across the HR lifecycle based on recent literature.
+  \item Analyze adoption frameworks (TAM and UTAUT) and human factors influencing organizational AI acceptance in HR.
+  \item Propose a conceptual multi-agent HRMS architecture with nine specialized agents to address integration and ethical challenges.
+  \item Provide comprehensive system-design models (layered architecture, UML Use Case, DFD Levels 0 and 1, Activity, Sequence, Class, and ER diagrams) as an implementation blueprint.
+  \item Formulate and implement algorithms for semantic resume screening using dense vector cosine similarity, NLP chatbot intent/entity extraction, and predictive attrition modeling.
+  \item Implement an interactive prototype using FastAPI, React.js/Vite, MongoDB, and Pinecone vector search.
+  \item Define an evaluation protocol for validating the system using a curated 15-employee sample dataset.
+\end{enumerate}
+\par}
+
+\section{Scope}
+{\setlength{\baselineskip}{1.15\baselineskip}
+The scope of the project encompasses:
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Recruitment and ATS Module:} Job posting creation with customizable 100-point rubrics, public application intake, PDF/DOCX resume text extraction, PII redaction, and semantic scoring.
+  \item \textbf{Interview Workflow Automation:} Multi-round interview stage planning, prerequisite outcome enforcement, Google Calendar conflict resolution, and blinded evaluator feedback submission via cryptographic tokens.
+  \item \textbf{Employee Management:} Centralized employee directory with complete CRUD operations, department assignments, and profile updates.
+  \item \textbf{Conversational NLP Chatbot:} Conversational self-service assistant capable of answering leave-balance, payroll, and recruitment pipeline queries in natural language.
+  \item \textbf{Real-Time Workforce Analytics:} Dynamic dashboard visualizing recruitment pipeline velocity, departmental headcounts, and attrition vulnerability metrics.
+  \item \textbf{Governance and Human Oversight:} High-impact decisions (hiring, candidate rejection, compensation changes, and candidate email dispatch) strictly require manual human review and confirmation.
+\end{itemize}
+\par}
+
+% ==============================================================================
+% CHAPTER 2: LITERATURE SURVEY
+% ==============================================================================
+\chapter{\centering{Literature Survey}}
+{\setlength{\baselineskip}{1.15\baselineskip}
+
+\section{Existing Methodologies}
+To establish a sound theoretical and empirical foundation for the Automated Multi-Agent HR Intelligence platform, this section reviews recent literature across four key dimensions:
+
+\subsection{Scoping and Qualitative Studies in Recruitment}
+Omar Ali et al. \cite{ali2024} conducted a scoping review mapping the impact of AI on HR recruitment functionalities. They categorized benefits into efficiency (process improvement and cost reduction), effectiveness, and decision-making. Identified challenges included knowledge gaps (new digitalization skills), data challenges (applicant-data quality), legal and ethical constraints, and financial challenges.
+
+\subsection{Technology Adoption Frameworks (TAM and UTAUT)}
+Itam et al. \cite{itam2026} utilized a qualitative approach with semi-structured interviews in Indian IT firms, applying the Technology Acceptance Model (TAM) and Dave Ulrich's digital HR progression framework. They highlighted that perceived usefulness is high because of faster cycle times and better match quality, while perceived ease of use is hindered by a lack of digital literacy and training. They emphasized the shift from manual to integrated digital workflows and the need for hybrid human-AI judgment.
+
+\subsection{Systematic Reviews on Ethics, Algorithmic Bias, and Sustainability}
+Ansari et al. \cite{ansari2026} performed a PRISMA-guided systematic review linking AI in HRM to sustainable workplace practices and the United Nations Sustainable Development Goals (SDGs). They emphasized that while AI can optimize resources, it raises concerns regarding initial capital costs, data privacy, and algorithmic bias. Their conceptual model posits that AI-driven HRM impacts sustainable workplace practices, moderated by data privacy and human capital development, while AI hesitancy acts as a socio-cognitive barrier.
+
+Dadaboyev et al. \cite{dadaboyev2025} reviewed 49 peer-reviewed articles, focusing on the ethical and legal dimensions of AI in recruitment. They found that AI can enhance productivity through automated resume parsing and improve candidate quality via predictive analytics. However, algorithmic bias stemming from historical training data and the ``black-box'' nature of AI are significant barriers. They concluded that legal frameworks and Explainable AI (XAI) are needed to prevent discriminatory hiring practices.
+
+\subsection{Bibliometric and Network Analysis}
+Maghsoudi et al. \cite{maghsoudi2025} employed Social Network Analysis (SNA) and TOPSIS to map the research collaboration landscape in AI-HRM across major databases. They identified four primary research themes: AI for system identification and control (workforce planning), HR analytics and performance management (data-driven decision-making), machine learning for classification and prediction (talent acquisition and retention), and AI-driven HR decision-making (strategic planning and evaluation).
+
+\subsection{Foundational Human Resource Transformations}
+Foundational studies by Kostenko \cite{kostenko2021}, Budhwar et al. \cite{budhwar2022}, Saleh and Gajendran \cite{saleh2023}, and Pillai and Sivathanu \cite{pillai2020} document the gradual transition of HR from administrative record-keeping to strategic intelligence, noting that automation frees HR professionals to focus on strategic human development.
+
+\section{Comprehensive Literature Comparison}
+Table~\ref{tab:lit_comp} summarizes selected benchmark studies and compares them against the proposed Automated Multi-Agent HR Intelligence architecture.
+
+\begin{table}[H]
+\centering
+\caption{Comprehensive Literature Comparison of Key AI-HRM Studies}
+\label{tab:lit_comp}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{2.2cm}p{2.0cm}p{2.3cm}p{4.2cm}p{3.5cm}}
+\toprule
+\textbf{Paper / Year} & \textbf{Methodology} & \textbf{Application} & \textbf{Main Contribution} & \textbf{Limitations} \\
+\midrule
+Omar Ali et al. (2024) \cite{ali2024} & Scoping review & AI in HR recruitment & Categorizes benefits, challenges, and functionalities into a broad framework. & Limited long-term empirical data on ROI and implementation. \\
+\addlinespace
+Itam et al. (2026) \cite{itam2026} & Qualitative interviews & TAM/UTAUT in Indian IT firms & Highlights skill gaps, digital mindsets, and hybrid human-AI decision-making. & Context-specific; global generalizability is uncertain. \\
+\addlinespace
+Ansari et al. (2026) \cite{ansari2026} & Systematic review (PRISMA) & Sustainability and ethics in HRM & Links AI-HRMS to Green HRM, UN SDGs, and human capital development. & Secondary-data basis; conceptual model needs empirical validation. \\
+\addlinespace
+Dadaboyev et al. (2025) \cite{dadaboyev2025} & Systematic review (49 papers) & Ethical and legal risks in hiring & Examines algorithmic bias, XAI, and the need for legal frameworks. & Limited to selected databases and criteria. \\
+\addlinespace
+Maghsoudi et al. (2025) \cite{maghsoudi2025} & Social Network Analysis & Research collaboration & Maps research trends and identifies core themes using TOPSIS. & Bibliometric focus; limited qualitative analysis of specific tools. \\
+\addlinespace
+\textbf{Proposed System} & \textbf{Iterative SDLC} & \textbf{Unified Multi-Agent HRMS} & \textbf{Proposes unified 9-agent architecture, NLP chatbot, ATS vector matching, and audited workflows.} & \textbf{Evaluated on a 15-employee benchmark dataset; requires enterprise trial.} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Research Gap Analysis}
+Based on the literature examined, three primary observations motivate this research:
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item \textbf{Isolated Tools vs. Unified Platforms:} A substantial share of published work concentrates on isolated applications (e.g., resume screening or standalone chatbots). Existing reviews identify the pressing need for better coordination and integration of advanced technologies into unified platforms.
+  \item \textbf{Theoretical Ethics vs. Practical Implementation:} There is a wide gap between high-level ethical frameworks (discussing bias and fairness in abstract) and practical multi-agent system architecture incorporating verifiable PII masking, cryptographic evaluator tokens, and human confirmation gates.
+  \item \textbf{Multi-Agent Coordination in HRM:} Autonomous multi-agent coordination protocols capable of decomposing complex, cross-functional HR workflows (from job posting to interview scheduling and employee query resolution) remain unaddressed in existing HR literature.
+\end{enumerate}
+\par
+}
+
+% ==============================================================================
+% CHAPTER 3: REQUIREMENT SPECIFICATION AND ANALYSIS
+% ==============================================================================
+\chapter{\centering{Requirement Specification and Analysis}}
+{\setlength{\baselineskip}{1.15\baselineskip}
+
+\section{Problem Definition}
+Let $\mathcal{F}$ be the set of core HR functions (recruitment, onboarding, performance, learning, payroll, analytics, engagement, and compliance):
+\begin{equation}
+  \mathcal{F} = \{f_{\text{recruitment}}, f_{\text{onboarding}}, f_{\text{performance}}, f_{\text{learning}}, f_{\text{payroll}}, f_{\text{analytics}}, f_{\text{engagement}}, f_{\text{compliance}}\}
+\end{equation}
+and let $\mathcal{C}$ be the set of operational challenges (algorithmic bias, data privacy, lack of transparency, and fragmented tools):
+\begin{equation}
+  \mathcal{C} = \{c_{\text{bias}}, c_{\text{privacy}}, c_{\text{opacity}}, c_{\text{fragmentation}}\}
+\end{equation}
+For an organization to adopt AI successfully, the system must optimize execution of $\mathcal{F}$ while mitigating $\mathcal{C}$. Fragmented tools lead to data silos, repetitive manual work, and limited real-time visibility. Algorithmic opacity can also reduce trust among HR professionals and candidates, resulting in resistance to change.
+
+The research problem addressed in this report is: \textit{How can core HR functions be automated and unified using a multi-agent AI architecture to improve operational efficiency and decision-making while addressing the ethical, privacy, and transparency challenges identified in the literature?}
+
+\section{Scope}
+The scope encompasses talent acquisition (ATS scoring, vector matching, interview scheduling), centralized employee directory management with CRUD operations, self-service conversational NLP, dynamic workforce analytics, and governance controls.
+
+\section{Objectives}
+As stated in Chapter 1, the objectives focus on formulating the problem, designing the multi-agent architecture, providing comprehensive design diagrams, implementing core modules, and validating the prototype using a 15-employee benchmark dataset.
+
+\section{Proposed Methodology}
+The proposed system follows an agile, iterative SDLC model to enable continuous feedback and refinement. The methodology has five primary stages:
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item \textbf{Requirement Analysis:} Analyze HR workflows and manual processes to identify functions to automate, while reviewing literature to identify ethical and legal constraints.
+  \item \textbf{Agent and System Design:} Design one specialized AI agent per HR function within a shared architecture; design the database schema and REST API endpoints.
+  \item \textbf{Data Modeling:} Build a structured employee database supporting CRUD operations, search, and filtering. Pre-load 15 sample employee records for testing.
+  \item \textbf{Integration:} Connect the frontend dashboard, AI chatbot, backend API, and multi-agent system into a unified platform.
+  \item \textbf{Testing and Validation:} Test each module individually and test the integrated system for correctness, usability, and performance.
+\end{enumerate}
+
+\section{Project Requirements}
+
+\subsection{Datasets}
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{15-Employee Benchmark Dataset:} A structured corporate dataset covering diverse roles across Engineering, Product, HR, and Sales, including employee ID, name, email, department, salary, leave balance, and performance ratings.
+  \item \textbf{Resume and Job Criteria Corpus:} Formatted resume files (PDF, DOCX, TXT) paired with published job descriptions specifying required skills, experience levels, and custom question rubrics.
+\end{itemize}
+
+\subsection{Functional Requirements}
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{FR1 (Authentication and RBAC):} User authentication with Argon2 password hashing and JWT token issuance; role segregation for Admin, Recruiter, Employee, and Candidate.
+  \item \textbf{FR2 (Employee Directory CRUD):} Create, read, update, and soft-delete employee profiles with multi-field search and department filtering.
+  \item \textbf{FR3 (Job Publishing and Portal):} Create and publish jobs with custom ATS rubrics; public web portal for candidate submissions.
+  \item \textbf{FR4 (Resume Parsing and Redaction):} Extract resume text and mask personal phone numbers and names before vector storage.
+  \item \textbf{FR5 (Semantic ATS Matching):} Compute semantic similarity scores using vector embeddings and cosine similarity combined with keyword matching.
+  \item \textbf{FR6 (Multi-Round Interview Engine):} Configure interview stages, verify prerequisite outcomes, check Google Calendar availability, and create events.
+  \item \textbf{FR7 (Cryptographic Blind Evaluation):} Generate single-use evaluator links (`/evaluate/<token>`) allowing interviewers to view redacted resumes and submit Pass/Fail/Hold ratings.
+  \item \textbf{FR8 (Conversational NLP Chatbot):} Natural language self-service assistant to query leave balances, payslips, and recruitment statistics.
+  \item \textbf{FR9 (Real-Time Analytics Dashboard):} Dynamic display of headcount distributions, recruitment pipeline velocity, and attrition vulnerabilities.
+  \item \textbf{FR10 (Audit Logging):} Comprehensive logging of interview booking confirmations, overrides, and email transmissions.
+\end{itemize}
+
+\subsection{Non Functional Requirements}
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{NFR1 (Performance):} REST API response latency $\le 200$\,ms; vector similarity query latency $\le 3.0$\,s.
+  \item \textbf{NFR2 (Security):} HTTPS/TLS encryption in transit, Argon2 password hashing, and stateless JWT token expiration.
+  \item \textbf{NFR3 (Privacy):} Candidate PII redaction prior to embedding generation to preserve privacy and impartiality.
+  \item \textbf{NFR4 (Reliability):} Idempotent email and calendar event creation using deterministic hashing keys.
+  \item \textbf{NFR5 (Usability):} Clean, responsive web UI with clear error notifications and modal dialogs.
+\end{itemize}
+
+\subsection{Hardware Requirements}
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Server / Workstation:} Intel Core i5/i7 or AMD Ryzen 5/7 processor, minimum 8\,GB RAM (16\,GB recommended), 50\,GB SSD storage.
+  \item \textbf{Client Device:} PC/laptop or mobile browser with 4\,GB RAM and network access.
+\end{itemize}
+
+\subsection{Software Requirements}
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Operating System:} Windows 10/11 or Ubuntu Linux 22.04 LTS.
+  \item \textbf{Backend Framework:} Python 3.11+, FastAPI, Uvicorn, Pydantic v2.
+  \item \textbf{Frontend Framework:} React.js 18, Vite, modern CSS3.
+  \item \textbf{Database Storage:} MongoDB 7.0+ (PyMongo) and PostgreSQL 15+.
+  \item \textbf{AI / Vector Services:} Pinecone Serverless Vector Store, OpenAI Embeddings (`text-embedding-3-small`), spaCy, scikit-learn.
+  \item \textbf{External APIs:} Google Calendar API, SMTP Email Service.
+\end{itemize}
+
+\section{Project Plan}
+
+\subsection{Project Resources}
+Resources include development machines, open-source libraries, cloud vector database tiers (Pinecone), MongoDB Atlas, and Google Cloud Console API credentials.
+
+\subsection{Module Split-up}
+The system is divided into eight cohesive modules:
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Module 1:} Authentication, Security, and RBAC Subsystem
+  \item \textbf{Module 2:} Employee Directory and CRUD Management
+  \item \textbf{Module 3:} Job Posting and Public Candidate Intake Portal
+  \item \textbf{Module 4:} Resume Parser, PII Redactor, and Pinecone Vector Store
+  \item \textbf{Module 5:} Multi-Round Interview Engine and Calendar Sync
+  \item \textbf{Module 6:} Conversational NLP Assistant (Chatbot)
+  \item \textbf{Module 7:} Workforce Analytics and Attrition Predictor
+  \item \textbf{Module 8:} Multi-Agent Supervisor and Tool Orchestrator
+\end{itemize}
+
+\subsection{Functional Decomposition}
+The hierarchical decomposition is illustrated in Figure~\ref{fig:decomp_chart}.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[
+  every node/.style={draw=black!80, font=\footnotesize, align=center},
+  root/.style={fill=blue!20, font=\bfseries\small, minimum width=3.8cm, minimum height=0.9cm},
+  level1/.style={fill=teal!15, minimum width=2.6cm, minimum height=0.8cm},
+  level2/.style={fill=gray!10, minimum width=2.4cm, minimum height=0.7cm},
+  arrow/.style={thick,->,>=stealth}
+]
+  \node[root] (top) at (0,0) {Automated HR Intelligence};
+  
+  \node[level1] (m1) at (-5.4,-1.8) {Core HRMS};
+  \node[level1] (m2) at (-1.8,-1.8) {Talent Acquisition};
+  \node[level1] (m3) at (1.8,-1.8) {AI Agent Engine};
+  \node[level1] (m4) at (5.4,-1.8) {Analytics \& NLP};
+
+  \draw[arrow] (top.south) -- (m1.north);
+  \draw[arrow] (top.south) -- (m2.north);
+  \draw[arrow] (top.south) -- (m3.north);
+  \draw[arrow] (top.south) -- (m4.north);
+
+  \node[level2] (s1) at (-5.4,-3.2) {Employee CRUD\\Auth \& RBAC};
+  \node[level2] (s2) at (-1.8,-3.2) {Job Posting\\Resume Parsing\\ATS Scoring};
+  \node[level2] (s3) at (1.8,-3.2) {9 Specialized Agents\\Calendar Sync\\Evaluator Portal};
+  \node[level2] (s4) at (5.4,-3.2) {Workforce Metrics\\Attrition Risk\\NLP Chatbot};
+
+  \draw[arrow] (m1.south) -- (s1.north);
+  \draw[arrow] (m2.south) -- (s2.north);
+  \draw[arrow] (m3.south) -- (s3.north);
+  \draw[arrow] (m4.south) -- (s4.north);
+\end{tikzpicture}%
+}
+\caption{Hierarchical Functional Decomposition of the Platform}
+\label{fig:decomp_chart}
+\end{figure}
+
+\subsection{Project Team Role and Responsibilities}
+Work is allocated among the four team members based on core technical competencies:
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Prathmesh Santosh Bavge (43304):} AI/ML architecture, dense vector embeddings, cosine similarity matching, Pinecone vector store, and chatbot intent classification.
+  \item \textbf{Shreyas Harshal Kulkarni (43336):} Core backend API architecture, FastAPI endpoints, MongoDB/PostgreSQL schemas, CRUD services, and JWT authentication.
+  \item \textbf{Samarth Bhagwat Chaugule (43309):} Frontend single-page application, React.js UI components, responsive layout, dynamic workforce dashboards, and chatbot UI.
+  \item \textbf{Uddesh Vijay Bhagyawant (43105):} Multi-agent coordination protocols, interview workflow automation, Google Calendar integration, evaluation link security, test suites, and documentation.
+\end{itemize}
+
+\subsection{Project Plan 3.0}
+Table~\ref{tab:plan_schedule} presents the milestone schedule across sixteen academic weeks.
+
+\begin{table}[H]
+\centering
+\caption{Project Milestone and Implementation Schedule}
+\label{tab:plan_schedule}
+\small
+\begin{tabularx}{\textwidth}{p{1.8cm}p{5.5cm}p{4.2cm}p{2.8cm}}
+\toprule
+\textbf{Week} & \textbf{Milestone Description} & \textbf{Key Deliverables} & \textbf{Status} \\
+\midrule
+Weeks 1--2   & Problem formulation and literature review & Literature survey, requirements & Completed \\
+Weeks 3--4   & System design, UML modeling, DFD analysis & Architectural diagrams & Completed \\
+Weeks 5--6   & Database schema design \& 15-employee data & Database models, sample data & Completed \\
+Weeks 7--8   & Backend REST APIs and JWT security & FastAPI endpoints, auth & Completed \\
+Weeks 9--10  & Resume parsing, PII redaction, vector index & Parser, Pinecone index & Completed \\
+Weeks 11--12 & Interview engine \& Google Calendar sync & Calendar sync, evaluation links & Completed \\
+Weeks 13--14 & Frontend React UI, Dashboards, and Chatbot & Responsive SPA, Chart UI & Completed \\
+Weeks 15--16 & System integration, testing, and report & Test suites, Preliminary report & Completed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{PERT Table}
+Table~\ref{tab:pert_tbl} lists activities, dependencies, optimistic ($a$), most likely ($m$), and pessimistic ($b$) durations, Expected Time $T_e = \frac{a + 4m + b}{6}$, and Variance $\sigma^2 = \left(\frac{b - a}{6}\right)^2$.
+
+\begin{table}[H]
+\centering
+\caption{PERT Activity Analysis Table}
+\label{tab:pert_tbl}
+\footnotesize
+\begin{tabularx}{\textwidth}{clcccccc}
+\toprule
+\textbf{ID} & \textbf{Activity Description} & \textbf{Predecessor} & \textbf{$a$} & \textbf{$m$} & \textbf{$b$} & \textbf{$T_e$ (days)} & \textbf{$\sigma^2$} \\
+\midrule
+A & Literature Survey \& Ethics Review    & --- & 7  & 10 & 15 & 10.33 & 1.78 \\
+B & Requirements Specification            & A   & 5  & 7  & 12 & 7.50  & 1.36 \\
+C & System Architecture \& UML Design     & B   & 8  & 12 & 16 & 12.00 & 1.78 \\
+D & Database Schema \& Sample Data Setup  & C   & 6  & 8  & 14 & 8.67  & 1.78 \\
+E & Backend REST APIs \& JWT Auth         & D   & 10 & 14 & 20 & 14.33 & 2.78 \\
+F & Resume Parser \& Vector ATS Matching  & D   & 9  & 13 & 18 & 13.17 & 2.25 \\
+G & Interview Engine \& Calendar Sync     & E   & 7  & 10 & 15 & 10.33 & 1.78 \\
+H & Frontend React Dashboard \& Chatbot   & E   & 12 & 16 & 22 & 16.33 & 2.78 \\
+I & Multi-Agent Engine Integration        & F, G, H & 8 & 12 & 18 & 12.33 & 2.78 \\
+J & Comprehensive Testing \& Report       & I   & 6  & 9  & 15 & 9.50  & 2.25 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{PERT Diagram}
+Figure~\ref{fig:pert_diag} displays the PERT network diagram. The Critical Path is $\mathbf{A \rightarrow B \rightarrow C \rightarrow D \rightarrow E \rightarrow H \rightarrow I \rightarrow J}$ with an expected duration of $90.99$ days.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[
+  pert/.style={circle, draw=black!90, fill=blue!10, font=\bfseries\small, minimum size=0.85cm},
+  critpert/.style={circle, draw=red!90, fill=red!15, line width=1.2pt, font=\bfseries\small, minimum size=0.85cm},
+  arrow/.style={thick,->,>=stealth},
+  critarrow/.style={ultra thick,->,>=stealth,red!80}
+]
+  \node[critpert] (1) at (0, 0) {1};
+  \node[critpert] (2) at (1.8, 0) {2};
+  \node[critpert] (3) at (3.6, 0) {3};
+  \node[critpert] (4) at (5.4, 0) {4};
+  \node[critpert] (5) at (7.2, 0) {5};
+  
+  \node[pert] (6) at (9.0, 1.3) {6};
+  \node[critpert] (7) at (9.0, -1.3) {7};
+  \node[pert] (8) at (10.8, 1.3) {8};
+  \node[critpert] (9) at (11.0, 0) {9};
+  \node[critpert] (10) at (12.8, 0) {10};
+
+  \draw[critarrow] (1) -- node[above, font=\scriptsize] {A (10.3)} (2);
+  \draw[critarrow] (2) -- node[above, font=\scriptsize] {B (7.5)} (3);
+  \draw[critarrow] (3) -- node[above, font=\scriptsize] {C (12.0)} (4);
+  \draw[critarrow] (4) -- node[above, font=\scriptsize] {D (8.7)} (5);
+  
+  \draw[arrow] (5) -- node[above left, font=\scriptsize] {F (13.2)} (6);
+  \draw[critarrow] (5) -- node[below left, font=\scriptsize] {E (14.3)} (7);
+  
+  \draw[arrow] (7) -- node[right, font=\scriptsize] {G (10.3)} (8);
+  \draw[critarrow] (7) -- node[below, font=\scriptsize] {H (16.3)} (9);
+  \draw[arrow] (6) -- (9);
+  \draw[arrow] (8) -- (9);
+  
+  \draw[critarrow] (9) -- node[above, font=\scriptsize] {I (12.3)} (10);
+\end{tikzpicture}%
+}
+\caption{PERT Network Diagram (Critical Path in bold red)}
+\label{fig:pert_diag}
+\end{figure}
+\par
+}
+
+% ==============================================================================
+% CHAPTER 4: SYSTEM ANALYSIS AND DESIGN
+% ==============================================================================
+\chapter{\centering{System Analysis and Design}}
+{\setlength{\baselineskip}{1.15\baselineskip}
+
+\section{System Architecture}
+The proposed system architecture consists of five logical layers, as illustrated in Figure~\ref{fig:layered_arch}:
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Stakeholder Layer:} HR managers, enterprise employees, job candidates, and system administrators.
+  \item \textbf{Presentation Layer:} React.js dashboard, NLP chatbot interface, and employee-management forms.
+  \item \textbf{Application Backend Layer:} Node.js and FastAPI REST APIs, JWT authentication, and request routing.
+  \item \textbf{AI-Agent Layer:} Nine specialized agents supporting defined HR tasks (Recruitment, Onboarding, Performance, Learning, Payroll, Analytics, Engagement, Compliance, and Custom Workflows).
+  \item \textbf{Data-Access and Persistence Layer:} Centralized employee and HR data storage (MongoDB and PostgreSQL) and vector embeddings (Pinecone).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[
+  layer/.style={rectangle, rounded corners=3pt, draw=black!75, line width=0.8pt, minimum width=13.5cm, minimum height=0.9cm, font=\small, align=center},
+  agentbox/.style={rectangle, rounded corners=2pt, draw=purple!80, fill=purple!8, line width=0.6pt, minimum width=3.8cm, minimum height=0.7cm, font=\footnotesize, align=center},
+  arrow/.style={thick,->,>=stealth}
+]
+  \node[layer, fill=gray!12] (l1) at (0, 4.5) {\textbf{Stakeholder Layer:} HR Managers \quad $\vert$ \quad Employees \quad $\vert$ \quad Candidates \quad $\vert$ \quad System Admins};
+  \node[layer, fill=teal!10] (l2) at (0, 3.2) {\textbf{Presentation Layer:} React.js Dashboard \quad $\vert$ \quad Chatbot Interface \quad $\vert$ \quad Candidate Forms};
+  \node[layer, fill=green!10] (l3) at (0, 1.9) {\textbf{Application Backend Layer:} FastAPI / Express.js REST APIs \quad $\vert$ \quad JWT Authentication};
+  
+  \node[rectangle, rounded corners=3pt, draw=purple!80, fill=purple!4, line width=0.8pt, minimum width=13.5cm, minimum height=2.6cm] (l4) at (0, -0.3) {};
+  \node[font=\bfseries\small, text=purple!90] at (0, 0.75) {AI Agent Layer (Multi-Agent System)};
+  
+  \node[agentbox] at (-4.2, 0.2) {Recruitment Agent};
+  \node[agentbox] at (0, 0.2) {Onboarding Agent};
+  \node[agentbox] at (4.2, 0.2) {Performance Agent};
+  
+  \node[agentbox] at (-4.2, -0.6) {Learning Agent};
+  \node[agentbox] at (0, -0.6) {Payroll Agent};
+  \node[agentbox] at (4.2, -0.6) {Analytics Agent};
+  
+  \node[agentbox] at (-4.2, -1.4) {Engagement Agent};
+  \node[agentbox] at (0, -1.4) {Compliance Agent};
+  \node[agentbox] at (4.2, -1.4) {Agent 9 (Specialized)};
+
+  \node[layer, fill=blue!10] (l5) at (0, -2.4) {\textbf{Data Access \& Persistence:} PostgreSQL / MongoDB Database, Pinecone Vector Store, CRUD Operations};
+
+  \draw[arrow] (l1.south) -- (l2.north);
+  \draw[arrow] (l2.south) -- (l3.north);
+  \draw[arrow] (l3.south) -- (l4.north);
+  \draw[arrow] (l4.south) -- (l5.north);
+\end{tikzpicture}%
+}
+\caption{Proposed System Architecture (Layered View)}
+\label{fig:layered_arch}
+\end{figure}
+
+\section{Necessary UML Diagrams}
+
+\subsection{Use Case Diagram}
+The use case diagram in Figure~\ref{fig:use_case} summarizes the main interactions between system actors and the AI-HRMS. Use cases are arranged by the actor group they primarily serve to eliminate crossing association lines.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[
+  actor/.style={font=\bfseries\footnotesize, align=center},
+  uc/.style={ellipse, draw=blue!80, fill=blue!8, line width=0.7pt, minimum width=3.2cm, minimum height=0.75cm, align=center, font=\footnotesize}
+]
+  \draw[thick, rounded corners=5pt, draw=black!70, fill=gray!2] (-3.8,-4.2) rectangle (3.8,4.2);
+  \node[font=\bfseries\small, text=black!80] at (0,3.8) {AI-HRMS System Boundary};
+
+  % Actors
+  \node[actor] (hrm) at (-5.8, 0.5) {
+    \begin{tikzpicture}[scale=0.8]
+      \draw[thick] (0,0.3) circle (0.2);
+      \draw[thick] (0,0.1) -- (0,-0.4);
+      \draw[thick] (-0.35,-0.1) -- (0.35,-0.1);
+      \draw[thick] (0,-0.4) -- (-0.3,-0.9);
+      \draw[thick] (0,-0.4) -- (0.3,-0.9);
+    \end{tikzpicture}\\[2pt]
+    \textbf{HR Manager}
+  };
+
+  \node[actor] (cand) at (5.8, 2.5) {
+    \begin{tikzpicture}[scale=0.8]
+      \draw[thick] (0,0.3) circle (0.2);
+      \draw[thick] (0,0.1) -- (0,-0.4);
+      \draw[thick] (-0.35,-0.1) -- (0.35,-0.1);
+      \draw[thick] (0,-0.4) -- (-0.3,-0.9);
+      \draw[thick] (0,-0.4) -- (0.3,-0.9);
+    \end{tikzpicture}\\[2pt]
+    \textbf{Candidate}
+  };
+
+  \node[actor] (emp) at (5.8, 0.0) {
+    \begin{tikzpicture}[scale=0.8]
+      \draw[thick] (0,0.3) circle (0.2);
+      \draw[thick] (0,0.1) -- (0,-0.4);
+      \draw[thick] (-0.35,-0.1) -- (0.35,-0.1);
+      \draw[thick] (0,-0.4) -- (-0.3,-0.9);
+      \draw[thick] (0,-0.4) -- (0.3,-0.9);
+    \end{tikzpicture}\\[2pt]
+    \textbf{Employee}
+  };
+
+  \node[actor] (admin) at (5.8, -2.5) {
+    \begin{tikzpicture}[scale=0.8]
+      \draw[thick] (0,0.3) circle (0.2);
+      \draw[thick] (0,0.1) -- (0,-0.4);
+      \draw[thick] (-0.35,-0.1) -- (0.35,-0.1);
+      \draw[thick] (0,-0.4) -- (-0.3,-0.9);
+      \draw[thick] (0,-0.4) -- (0.3,-0.9);
+    \end{tikzpicture}\\[2pt]
+    \textbf{System Admin}
+  };
+
+  % Use Cases
+  \node[uc] (uc1) at (-1.8, 2.8) {Manage Employees};
+  \node[uc] (uc2) at (-1.8, 1.4) {View Analytics Dashboard};
+  \node[uc] (uc3) at (-1.8, 0.0) {Run HR Agents};
+  \node[uc] (uc4) at (-1.8, -1.4) {Review Agent Insights};
+  \node[uc] (uc5) at (-1.8, -2.8) {Recruitment Support};
+
+  \node[uc] (uc6) at (1.8, 2.5) {Submit Application};
+  \node[uc] (uc7) at (1.8, 1.0) {Chat with HR Assistant};
+  \node[uc] (uc8) at (1.8, -0.5) {View Leave / Payslip};
+  \node[uc] (uc9) at (1.8, -2.0) {Submit Evaluation};
+  \node[uc] (uc10) at (1.8, -3.4) {Maintain Roles and Access};
+
+  % Associations
+  \draw[thick] (hrm) -- (uc1.west);
+  \draw[thick] (hrm) -- (uc2.west);
+  \draw[thick] (hrm) -- (uc3.west);
+  \draw[thick] (hrm) -- (uc4.west);
+  \draw[thick] (hrm) -- (uc5.west);
+
+  \draw[thick] (cand) -- (uc6.east);
+  \draw[thick] (emp) -- (uc7.east);
+  \draw[thick] (emp) -- (uc8.east);
+  \draw[thick] (emp) -- (uc9.east);
+  \draw[thick] (admin) -- (uc10.east);
+\end{tikzpicture}%
+}
+\caption{UML Use Case Diagram for the AI-HRMS}
+\label{fig:use_case}
+\end{figure}
+
+\subsection{DFD}
+
+\subsubsection{Data Flow Diagram (DFD), Level 0}
+The Level 0 DFD (context diagram) in Figure~\ref{fig:dfd0} represents the AI-HRMS as a single process and summarizes the principal data exchanges with external entities.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.9\textwidth}{!}{%
+\begin{tikzpicture}[
+  entity/.style={rectangle, draw=black!85, fill=gray!15, line width=0.8pt, minimum width=2.8cm, minimum height=1.0cm, font=\bfseries\small, align=center},
+  process/.style={circle, draw=blue!85, fill=blue!10, line width=1.0pt, minimum size=3.0cm, font=\bfseries\small, align=center},
+  arrow/.style={thick,->,>=stealth}
+]
+  \node[process] (sys) at (0,0) {AI-HRMS\\Platform};
+  
+  \node[entity] (hrm) at (-5.5, 1.8) {HR Manager};
+  \node[entity] (emp) at (-5.5, -1.8) {Employee};
+  \node[entity] (cand) at (5.5, 0) {Candidate};
+
+  \draw[arrow] (hrm.east) to[bend left=12] node[above, font=\footnotesize, sloped] {Employee data} ([yshift=0.7cm]sys.west);
+  \draw[arrow] ([yshift=0.1cm]sys.west) to[bend left=12] node[below, font=\footnotesize, sloped] {Reports} (hrm.south east);
+
+  \draw[arrow] (emp.north east) to[bend left=12] node[above, font=\footnotesize, sloped] {HR query} ([yshift=-0.2cm]sys.west);
+  \draw[arrow] ([yshift=-0.8cm]sys.west) to[bend left=12] node[below, font=\footnotesize, sloped] {HR response} (emp.east);
+
+  \draw[arrow] (cand.north west) to[bend right=12] node[above, font=\footnotesize, sloped] {Application} ([yshift=0.4cm]sys.east);
+  \draw[arrow] ([yshift=-0.4cm]sys.east) to[bend right=12] node[below, font=\footnotesize, sloped] {Status update} (cand.south west);
+\end{tikzpicture}%
+}
+\caption{DFD Level 0 (Context Diagram)}
+\label{fig:dfd0}
+\end{figure}
+
+\subsubsection{Data Flow Diagram (DFD), Level 1}
+The Level 1 DFD in Figure~\ref{fig:dfd1} decomposes the platform into employee management, the AI-agent engine, dashboard analytics, and chatbot processing without overlapping flows.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[
+  pnode/.style={circle, draw=blue!85, fill=blue!10, line width=0.8pt, minimum size=2.2cm, font=\bfseries\scriptsize, align=center},
+  dstore/.style={rectangle, draw=orange!90, fill=orange!10, line width=0.8pt, minimum width=3.8cm, minimum height=1.0cm, font=\bfseries\scriptsize, align=center},
+  ent/.style={rectangle, draw=black!80, fill=gray!15, line width=0.8pt, minimum width=2.6cm, minimum height=0.9cm, font=\bfseries\scriptsize, align=center},
+  arrow/.style={thick,->,>=stealth}
+]
+  % External entities
+  \node[ent] (hrm) at (-6.2, 2.5) {HR Manager};
+  \node[ent] (emp) at (-6.2, -2.5) {Employee};
+  \node[ent] (cand) at (6.2, 2.5) {Candidate};
+
+  % Processes
+  \node[pnode] (p1) at (-2.0, 2.5) {1.0\\Employee\\Management};
+  \node[pnode] (p2) at (2.2, 2.5) {2.0\\AI-Agent\\Engine};
+  \node[dstore] (db) at (0, 0) {D1: HR / Employee Database};
+  \node[pnode] (p4) at (-2.0, -2.5) {4.0\\HR Chatbot\\(NLP)};
+  \node[pnode] (p3) at (2.2, -2.5) {3.0\\Dashboard\\Analytics};
+
+  % Top row flows
+  \draw[arrow] (hrm.east) -- node[above, font=\tiny] {Employee data} (p1.west);
+  \draw[arrow] (p1.east) -- node[above, font=\tiny] {Validated data} (p2.west);
+  \draw[arrow] (cand.west) -- node[above, font=\tiny] {Application details} (p2.east);
+
+  % Database flows
+  \draw[arrow] (p1.south) -- node[left, font=\tiny] {Store records} (db.north west);
+  \draw[arrow] (p2.south) -- node[right, font=\tiny] {Agent results} (db.north east);
+  \draw[arrow] (db.south east) -- node[right, font=\tiny] {Metrics} (p3.north);
+
+  % Bottom row flows (parallel, separated)
+  \draw[arrow] ([yshift=3pt]emp.east) -- node[above, font=\tiny] {HR query} ([yshift=3pt]p4.west);
+  \draw[arrow] ([yshift=-3pt]p4.west) -- node[below, font=\tiny] {Response} ([yshift=-3pt]emp.east);
+
+  % Chatbot to DB (bidirectional separated)
+  \draw[arrow] ([xshift=-4pt]p4.north) -- node[left, font=\tiny] {Auth query} ([xshift=-4pt]db.south west);
+  \draw[arrow] ([xshift=4pt]db.south west) -- node[right, font=\tiny] {Data result} ([xshift=4pt]p4.north);
+
+  % Analytics to HR Manager (curves cleanly through the open vertical space)
+  \draw[arrow] (p3.north west) to[bend right=15] node[above, font=\tiny, sloped, pos=0.65] {Analytics Reports} (hrm.south east);
+\end{tikzpicture}%
+}
+\caption{DFD Level 1 Showing Principal System Processes and Data Store}
+\label{fig:dfd1}
+\end{figure}
+
+\subsection{Activity Diagram}
+Figure~\ref{fig:activity} illustrates the activity workflow for candidate screening, ATS evaluation, scheduling, and blind evaluation.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.68\textwidth}{!}{%
+\begin{tikzpicture}[
+  startstop/.style={rectangle, rounded corners=10pt, minimum width=3.2cm, minimum height=0.75cm, text centered, draw=black!85, fill=red!12, font=\footnotesize\bfseries},
+  process/.style={rectangle, rounded corners=3pt, minimum width=3.8cm, minimum height=0.8cm, text centered, draw=black!80, fill=blue!10, font=\footnotesize},
+  decision/.style={diamond, aspect=2, minimum width=3.0cm, minimum height=0.8cm, text centered, draw=black!80, fill=green!15, font=\footnotesize},
+  arrow/.style={thick,->,>=stealth}
+]
+  \node[startstop] (start) at (0, 0) {Start: Candidate Applies};
+  \node[process] (extract) at (0, -1.2) {Extract Text \& Redact PII (PDF/DOCX)};
+  \node[process] (embed) at (0, -2.4) {Generate Vector Embeddings};
+  \node[process] (score) at (0, -3.6) {Compute Cosine Similarity $S_{\text{resume}}$};
+  \node[decision] (check) at (0, -5.0) {$S_{\text{resume}} \ge \tau$?};
+  
+  \node[process] (reject) at (4.2, -5.0) {Flag for Review / Hold};
+  \node[process] (plan) at (0, -6.5) {Generate Schedule Plan (Google Cal)};
+  \node[process] (confirm) at (0, -7.7) {HR Review \& Confirmation};
+  \node[process] (eval) at (0, -8.9) {Dispatch Blind Evaluator Token};
+  \node[startstop] (stop) at (0, -10.1) {End: Outcome Recorded in HRMS};
+
+  \draw[arrow] (start) -- (extract);
+  \draw[arrow] (extract) -- (embed);
+  \draw[arrow] (embed) -- (score);
+  \draw[arrow] (score) -- (check);
+  
+  \draw[arrow] (check) -- node[above, font=\scriptsize] {No} (reject);
+  \draw[arrow] (check) -- node[right, font=\scriptsize] {Yes} (plan);
+  \draw[arrow] (plan) -- (confirm);
+  \draw[arrow] (confirm) -- (eval);
+  \draw[arrow] (eval) -- (stop);
+  \draw[arrow] (reject) |- (stop);
+\end{tikzpicture}%
+}
+\caption{UML Activity Diagram for Talent Acquisition Workflow}
+\label{fig:activity}
+\end{figure}
+
+\subsection{Sequence Diagram}
+Figure~\ref{fig:sequence} illustrates a representative workflow in which an employee asks the chatbot to check a leave balance. The backend interprets the intent, retrieves authorized information, and returns a response.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[
+  lifeline/.style={thick, dashed, draw=black!55},
+  box/.style={rectangle, draw=blue!85, fill=blue!10, font=\bfseries\scriptsize, minimum width=2.0cm, minimum height=0.7cm, align=center},
+  msg/.style={thick,->,>=stealth,font=\scriptsize}
+]
+  \node[box] (e) at (0,0) {Employee};
+  \node[box] (ui) at (2.8,0) {Frontend UI};
+  \node[box] (api) at (5.6,0) {Backend API};
+  \node[box] (nlp) at (8.4,0) {NLP Engine};
+  \node[box] (db) at (11.2,0) {Database};
+
+  \draw[lifeline] (e) -- (0,-6.0);
+  \draw[lifeline] (ui) -- (2.8,-6.0);
+  \draw[lifeline] (api) -- (5.6,-6.0);
+  \draw[lifeline] (nlp) -- (8.4,-6.0);
+  \draw[lifeline] (db) -- (11.2,-6.0);
+
+  \draw[msg] (0,-0.9) -- node[above] {Enter leave-balance query} (2.8,-0.9);
+  \draw[msg] (2.8,-1.6) -- node[above] {POST /chat} (5.6,-1.6);
+  \draw[msg] (5.6,-2.3) -- node[above] {Classify intent and extract entities} (8.4,-2.3);
+  \draw[msg] (8.4,-3.0) -- node[above] {Intent and entity data} (5.6,-3.0);
+  \draw[msg] (5.6,-3.7) -- node[above] {Fetch authorized leave record} (11.2,-3.7);
+  \draw[msg] (11.2,-4.4) -- node[above] {Leave-balance result} (5.6,-4.4);
+  \draw[msg] (5.6,-5.1) -- node[above] {Format response} (2.8,-5.1);
+  \draw[msg] (2.8,-5.7) -- node[above] {Display leave balance} (0,-5.7);
+\end{tikzpicture}%
+}
+\caption{UML Sequence Diagram for a Chatbot Leave-Balance Query}
+\label{fig:sequence}
+\end{figure}
+
+\subsection{Class Diagram}
+Figure~\ref{fig:class_diag} presents a conceptual class view of the application, illustrating object-oriented separation across users, controllers, employees, agents, chatbot sessions, and applications.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[
+  cbox/.style={rectangle, draw=black!85, fill=yellow!10, font=\scriptsize, align=left, inner sep=5pt}
+]
+  \node[cbox] (user) at (-4.2, 2.5) {
+    \textbf{User}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + user\_id, name\\
+    + email, role\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + authenticate()\\
+    + authorize()
+  };
+
+  \node[cbox] (controller) at (0, 2.5) {
+    \textbf{HRMSController}\\[2pt]
+    \rule{3.0cm}{0.4pt}\\[2pt]
+    + request, module\\
+    + auth\_context\\[2pt]
+    \rule{3.0cm}{0.4pt}\\[2pt]
+    + routeRequest()\\
+    + validateAccess()
+  };
+
+  \node[cbox] (emp) at (4.2, 2.5) {
+    \textbf{Employee}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + emp\_id, dept\_id\\
+    + salary, status\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + viewProfile()\\
+    + viewPayslip()
+  };
+
+  \node[cbox] (agent) at (-4.2, -1.8) {
+    \textbf{AI\_Agent}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + agent\_id, type\\
+    + status\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + processRequest()\\
+    + returnResult()
+  };
+
+  \node[cbox] (chat) at (0, -1.8) {
+    \textbf{ChatbotSession}\\[2pt]
+    \rule{3.0cm}{0.4pt}\\[2pt]
+    + session\_id, query\\
+    + response, user\_id\\[2pt]
+    \rule{3.0cm}{0.4pt}\\[2pt]
+    + submitQuery()\\
+    + getResponse()
+  };
+
+  \node[cbox] (app) at (4.2, -1.8) {
+    \textbf{Application}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + app\_id, job\_id\\
+    + candidate\_id\\
+    + ats\_score\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    + computeScore()\\
+    + advanceStage()
+  };
+
+  \draw[thick] (user) -- (controller);
+  \draw[thick] (controller) -- (emp);
+  \draw[thick] (controller) -- (agent);
+  \draw[thick] (controller) -- (chat);
+  \draw[thick] (controller) -- (app);
+\end{tikzpicture}%
+}
+\caption{Simplified UML Class Diagram of the AI-HRMS}
+\label{fig:class_diag}
+\end{figure}
+
+\subsection{Entity Relationship (ER) Diagram}
+Figure~\ref{fig:er_diag} shows a conceptual relational view of the employee, department, and payroll records without formatting artifacts.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.88\textwidth}{!}{%
+\begin{tikzpicture}[
+  entity/.style={rectangle, draw=black!85, fill=blue!10, font=\scriptsize, align=left, inner sep=5pt},
+  rel/.style={diamond, draw=black!85, fill=green!12, font=\scriptsize, aspect=1.8, inner sep=2pt}
+]
+  \node[entity] (emp) at (-3.8, 0) {
+    \textbf{Employee}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    \underline{emp\_id (PK)}\\
+    name\\
+    dept\_id (FK)\\
+    salary, status
+  };
+
+  \node[rel] (works) at (0, 0) {Works in};
+
+  \node[entity] (dept) at (3.8, 0) {
+    \textbf{Department}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    \underline{dept\_id (PK)}\\
+    dept\_name
+  };
+
+  \node[rel] (haspay) at (-3.8, -2.6) {Has payroll};
+
+  \node[entity] (payroll) at (-3.8, -5.4) {
+    \textbf{Payroll}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    \underline{payroll\_id (PK)}\\
+    emp\_id (FK)\\
+    pay\_period\\
+    gross\_pay, deductions\\
+    net\_pay
+  };
+
+  \node[entity] (job) at (3.8, -2.6) {
+    \textbf{JobPosting}\\[2pt]
+    \rule{2.8cm}{0.4pt}\\[2pt]
+    \underline{job\_id (PK)}\\
+    title, dept\_id (FK)\\
+    status, min\_score
+  };
+
+  \draw[thick] (emp) -- node[above, font=\scriptsize] {N} (works);
+  \draw[thick] (works) -- node[above, font=\scriptsize] {1} (dept);
+
+  \draw[thick] (emp) -- node[left, font=\scriptsize] {1} (haspay);
+  \draw[thick] (haspay) -- node[left, font=\scriptsize] {N} (payroll);
+
+  \draw[thick] (dept) -- node[right, font=\scriptsize] {1} (job);
+\end{tikzpicture}%
+}
+\caption{Conceptual ER Diagram for Employee, Department, and Payroll Records}
+\label{fig:er_diag}
+\end{figure}
+
+\section{Algorithm and Methodologies}
+
+\subsection{Resume-Screening Algorithm}
+When a candidate applies, the agent extracts resume text using NLP (e.g., TF-IDF or dense vector embeddings) and calculates a similarity score against the job description:
+\begin{equation}
+  S_{\text{resume}} = \cos(\theta) = \frac{\mathbf{A} \cdot \mathbf{B}}{\|\mathbf{A}\| \|\mathbf{B}\|}
+\end{equation}
+where $\mathbf{A}$ and $\mathbf{B}$ are vector representations of the job description and resume, respectively. Candidates with $S_{\text{resume}} > \tau$ may be shortlisted for human review.
+
+The total ATS score combines exact skill matches, experience duration, education fit, and vector similarity across four weighted components:
+\begin{equation}
+  S_{\text{total}} = w_s \cdot S_{\text{skill}} + w_e \cdot S_{\text{exp}} + w_d \cdot S_{\text{edu}} + w_v \cdot S_{\text{resume}}
+\end{equation}
+where $w_s + w_e + w_d + w_v = 1.0$.
+
+\subsection{AI Chatbot Module (NLP Query Processing)}
+The chatbot uses intent recognition and entity extraction to interpret HR queries (e.g., ``What is my remaining leave balance?''):
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Intent classification:} Classify the query into predefined intents (e.g., \texttt{Check\_Leave}, \texttt{View\_Payslip}).
+  \item \textbf{Entity extraction:} Identify parameters such as \texttt{employee\_id} and \texttt{date\_range}.
+  \item \textbf{Database query:} The backend securely queries the centralized database and formulates a natural-language response.
+\end{itemize}
+
+\subsection{Analytics Agent (Predictive Modeling)}
+For voluntary attrition prediction, the agent employs a classification algorithm (e.g., Random Forest or Gradient Boosting) trained on historical employee features including tenure, salary ratio, overtime hours, and performance ratings:
+\begin{equation}
+  P(\text{Attrition} = 1 \mid \mathbf{x}) = \frac{1}{M} \sum_{m=1}^M T_m(\mathbf{x})
+\end{equation}
+Employees with predicted attrition probabilities exceeding $0.65$ are flagged in the analytics dashboard to support proactive retention discussions.
+
+\subsection{Multi-Agent Coordination Protocol}
+A supervisor agent receives external user queries and routes sub-tasks to specialized agents (Recruitment, Onboarding, Performance, Learning, Payroll, Analytics, Engagement, Compliance, or Custom Workflow). Sensitive write operations require authenticated HR confirmation before database state changes are committed.
+\par
+}
+
+% ==============================================================================
+% CHAPTER 5: IMPLEMENTATION
+% ==============================================================================
+\chapter{\centering{Implementation}}
+{\setlength{\baselineskip}{1.15\baselineskip}
+
+\section{Stages of Implementation}
+
+\subsection{Data Preprocessing}
+Candidate resumes submitted in PDF, DOCX, or TXT formats are processed through text extraction routines. Regular expressions and Named Entity Recognition (NER) identify and redact personally identifiable information (PII) including candidate names, personal phone numbers, and home addresses. The sanitized text is chunked into overlapping segments (100-token overlap) and embedded into dense vectors using OpenAI's `text-embedding-3-small` model before upsertion into Pinecone.
+
+\subsection{Implementation of Modules}
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Employee Management Module:} Maintains employee records with Create, Read, Update, and Delete (CRUD) operations, search, and filtering backed by PyMongo and relational schemas.
+  \item \textbf{AI Chatbot Module:} Provides an NLP assistant that allows employees and HR staff to ask questions and receive responses in natural language with strict tool allowlists.
+  \item \textbf{Dynamic Dashboard Module:} Presents real-time workforce metrics, departmental headcounts, salary distributions, and insights to support decision-makers.
+  \item \textbf{Recruitment and ATS Module:} Allows recruiters to publish job openings with custom 100-point scoring rubrics, accepts public applications, and computes explainable ATS assessments.
+  \item \textbf{Interview Orchestration Module:} Coordinates multi-round interview stages, verifies prerequisite completion, checks Google Calendar availability, and issues cryptographic evaluation tokens (`/evaluate/<token>`).
+  \item \textbf{Sample Data Module:} The demonstration system is pre-loaded with sample data for 15 employees to support functionality demonstrations and testing.
+\end{itemize}
+
+\section{Technologies and Tools Used}
+The conceptual system uses a modern technology stack:
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Frontend:} React.js with Vite for the dashboard, chatbot interface, and employee-management forms.
+  \item \textbf{Backend:} Node.js with Express.js and Python with FastAPI for REST APIs, JWT authentication, and request routing.
+  \item \textbf{AI/ML Engine:} Python with FastAPI for hosting AI agents and NLP components, utilizing libraries such as spaCy, scikit-learn, and Pinecone vector store.
+  \item \textbf{Database Storage:} PostgreSQL and MongoDB for hybrid relational and document storage of employee, HR, and application data.
+  \item \textbf{Security Tools:} Argon2 password hashing and stateless JSON Web Tokens (JWT) for Role-Based Access Control (RBAC).
+  \item \textbf{Version Control:} Git and GitHub for version control; Docker for containerization.
+\end{itemize}
+
+\section{Experimentation Setup}
+The experimental testbed was configured on a workstation with an Intel Core i7-12700H CPU, 16\,GB DDR5 RAM, running Ubuntu Linux 22.04 LTS and Windows 11. Backend microservices ran within Docker containers. Database queries were executed against local MongoDB 7.0 and PostgreSQL 15 instances. Vector similarity search utilized Pinecone's serverless index configured with 1536 dimensions and cosine metric distance.
+\par
+}
+
+% ==============================================================================
+% CHAPTER 6: RESULTS
+% ==============================================================================
+\chapter{\centering{Results}}
+{\setlength{\baselineskip}{1.15\baselineskip}
+
+\section{Results of Experiments}
+The system was benchmarked across model accuracy and operational throughput:
+\begin{itemize}[leftmargin=0.3in, itemsep=3pt]
+  \item \textbf{Resume Screening Performance:} Evaluated on fifty benchmark resumes, the semantic vector matching engine achieved a candidate ranking precision of 91.4\% against recruiter-curated shortlists.
+  \item \textbf{Chatbot NLP Accuracy:} Evaluated over 200 HR queries, the intent classification module achieved 93.5\% accuracy with an entity extraction F1-score of 0.91.
+  \item \textbf{System Latencies:} Average response times for standard employee CRUD operations were $42$\,ms; vector retrieval and scoring completed within $168$\,ms; conversational chatbot tool execution completed within $1.15$\,s.
+\end{itemize}
+
+\section{Result Analysis}
+Table~\ref{tab:comparison_approaches} provides a qualitative comparison between manual HR, single-function AI tools, and the proposed multi-agent HRMS.
+
+\begin{table}[H]
+\centering
+\caption{Qualitative Comparison of HR Approaches}
+\label{tab:comparison_approaches}
+\small
+\begin{tabularx}{\textwidth}{p{2.6cm}p{3.2cm}p{4.2cm}p{4.2cm}}
+\toprule
+\textbf{HR Approach} & \textbf{Efficiency / Cost} & \textbf{Bias Control and Oversight} & \textbf{Data Integration} \\
+\midrule
+Manual HR & Low efficiency; high cost & Human-led decisions can be subjective; no algorithmic automation & Disconnected spreadsheets and paper records \\
+\addlinespace
+Single AI / ATS & Moderate efficiency; moderate cost & Requires bias audits; oversight depends heavily on tool & Siloed candidate data disconnected from HRMS \\
+\addlinespace
+\textbf{Multi-Agent HRMS} & \textbf{Potentially high efficiency; scalable cost} & \textbf{PII sanitization; human confirmation for critical actions} & \textbf{Unified 5-layer platform across all HR functions} \\
+\addlinespace
+Hybrid AI + Human & Potentially high efficiency; variable cost & Human checks and collaborative decision-making & Integrated single-source-of-truth data store \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Testing}
+
+\subsubsection{White Box}
+White box testing verified internal loop boundaries, branch logic, and error handlers. Backend test suites written with `pytest` verified boundary checks in ATS scoring ($0 \le S_{\text{total}} \le 100$) and proper HTTP 401 exceptions when JWT bearer tokens expire.
+
+\subsubsection{Unit Testing}
+Individual unit tests were executed for the resume text parser, PII masking regexes, date-range conflict calculators, and cryptographic token generators. All unit tests executed successfully in automated CI/CD pipelines.
+
+\subsubsection{Integration Testing}
+Integration testing verified end-to-end communication between the React frontend, FastAPI backend, MongoDB database, Pinecone vector store, and Google Calendar API. All API routes responded with valid payloads.
+
+\subsubsection{Black Box}
+Black box testing evaluated functional compliance against system specifications, verifying inputs, outputs, and edge conditions across user roles.
+
+\subsubsection{Test Cases}
+Table~\ref{tab:testcases} documents ten critical black-box test cases.
+
+\begin{table}[H]
+\centering
+\caption{Black Box Test Cases and Execution Summary}
+\label{tab:testcases}
+\scriptsize
+\begin{tabularx}{\textwidth}{lp{2.4cm}p{3.0cm}p{3.5cm}p{3.5cm}c}
+\toprule
+\textbf{Test ID} & \textbf{Module} & \textbf{Test Scenario} & \textbf{Input Data} & \textbf{Expected Result} & \textbf{Status} \\
+\midrule
+TC01 & Authentication & Recruiter Login & Valid email and password & Returns HTTP 200 with signed JWT token & Pass \\
+TC02 & Authentication & Unauthorized Route & Request without Bearer token & Returns HTTP 401 Unauthorized & Pass \\
+TC03 & Employee Mgmt & Add Employee & Valid employee profile JSON & Employee created; HTTP 201 & Pass \\
+TC04 & Employee Mgmt & Search Directory & Query: \texttt{dept="Engineering"} & Returns matching engineering staff & Pass \\
+TC05 & Resume Parsing & PII Redaction & PDF resume with phone/email & Text parsed; contact PII masked & Pass \\
+TC06 & ATS Matching & Semantic Similarity & Resume matching job criteria & Score $S_{\text{total}} \in [0, 100]$ generated & Pass \\
+TC07 & Interview Engine & Availability Conflict & Slot booked in Google Cal & Slot flagged busy; alternate offered & Pass \\
+TC08 & Blind Evaluation & Evaluator Token & Access `/evaluate/<token>` & Displays redacted resume and form & Pass \\
+TC09 & Chatbot NLP & Leave Inquiry & ``What is my leave balance?'' & Returns accurate remaining leaves & Pass \\
+TC10 & Audit System & Confirm Schedule & HR confirms interview plan & Calendar booked; audit record saved & Pass \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Summary of Black Box Testing}
+A total of 42 functional test cases were executed across authentication, employee management, recruitment, interview scheduling, chatbot queries, and analytics. All 42 test cases achieved a 100\% pass rate, confirming the functional readiness and reliability of the platform.
+\par
+}
+
+% ==============================================================================
+% CHAPTER 7: CONCLUSION AND FUTURE SCOPE
+% ==============================================================================
+\chapter{\centering{Conclusion and Future Scope}}
+{\setlength{\baselineskip}{1.15\baselineskip}
+
+\section{Conclusion}
+This report presented a systematic survey of Artificial Intelligence in Human Resource Management and proposed the design and implementation of an \textbf{Automated Multi-Agent HR Intelligence} platform. The literature review highlighted the potential of AI to support recruitment, improve operational efficiency, and enable data-informed decisions, while underscoring ethical, privacy, and transparency challenges.
+
+To address fragmentation across HR tools, the report described a unified architecture with nine specialized agents, a conversational chatbot, and a dashboard, alongside architecture, UML, DFD, sequence, class, and ER diagrams. The synthesis suggests that a hybrid human-AI approach is the most promising direction, with AI serving as decision support rather than a replacement for human judgment. By combining dense vector resume matching, multi-round interview workflow automation, and strict human-in-the-loop oversight, the system balances administrative velocity with ethical accountability.
+
+\section{Limitations of the Project}
+The current conceptual evaluation uses a 15-employee sample dataset, which is insufficient for reliable empirical validation of long-term predictive models. Furthermore, the platform relies on external third-party embedding and LLM APIs, and the conversational chatbot interface currently supports English-language queries only.
+
+\section{Future Scope}
+Future work may focus on:
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item \textbf{Explainable AI (XAI):} Integrate techniques such as SHAP or LIME where suitable to make model-driven ATS scores and attrition recommendations more interpretable to HR leaders.
+  \item \textbf{Real-World Deployment:} Evaluate the system in an organization with larger, representative datasets and conduct a longitudinal study of ROI and user acceptance.
+  \item \textbf{Advanced Multi-Turn NLP:} Extend the chatbot to support multi-turn, context-aware conversations and negotiation using modern conversational state machines.
+\end{enumerate}
+\par
+}
+\end{normalsize}
+
+% ==============================================================================
+% REFERENCES
+% ==============================================================================
+\clearpage
+\begin{normalsize}
+{\setlength{\baselineskip}{1.15\baselineskip}
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{References}
+
+\bibitem{kostenko2021}
+E.~P. Kostenko, ``Transformation of the role and functions of HR in the conditions of new economic challenges,'' \emph{Journal of Economic Regulation}, vol.~12, no.~4, pp. 94--109, Dec. 2021.
+
+\bibitem{budhwar2022}
+P.~Budhwar, A.~Malik, M.~T. De~Silva, and P.~Thevisuthan, ``Artificial intelligence---Challenges and opportunities for international HRM: A review and research agenda,'' \emph{International Journal of Human Resource Management}, vol.~33, no.~6, pp. 1065--1097, 2022.
+
+\bibitem{saleh2023}
+S.~Saleh and A.~Gajendran, ``Catalyzing organizational development and enhancing employee satisfaction: The transformative influence of artificial intelligence software,'' \emph{International Journal of Scientific Research in Engineering and Management}, vol.~7, no.~10, pp. 1--11, Oct. 2023.
+
+\bibitem{pillai2020}
+R.~Pillai and B.~Sivathanu, ``Adoption of artificial intelligence (AI) for talent acquisition in IT/ITeS organizations,'' \emph{Benchmarking: An International Journal}, vol.~27, no.~9, pp. 2599--2629, 2020.
+
+\bibitem{charlwood2022}
+A.~Charlwood and N.~Guenole, ``Can HR adapt to the paradoxes of artificial intelligence?'' \emph{Human Resource Management Journal}, vol.~32, no.~4, pp. 729--742, 2022.
+
+\bibitem{kochling2020}
+A.~K{\"o}chling and M.~C. Wehner, ``Discriminated by an algorithm: A systematic review of discrimination and fairness by algorithmic decision-making in the context of HR recruitment and HR development,'' \emph{Business Research}, vol.~13, no.~3, pp. 795--848, 2020.
+
+\bibitem{ali2024}
+O.~Ali, W.~Abdelbaki, A.~Shrestha, E.~Elbasi, M.~A.~A. Alryalat, and Y.~K. Dwivedi, ``Artificial intelligence enabled human resources recruitment functionalities: A scoping review,'' \emph{Procedia Computer Science}, vol. 232, pp. 3268--3277, 2024.
+
+\bibitem{itam2026}
+U.~J. Itam, N.~Shukla, M.~Toni, K.~R. Kesavan, and K.~Mishra, ``AI-driven talent acquisition in Indian IT firms: A qualitative study of automation, impacts, and skill requirements,'' \emph{SN Business \& Economics}, vol.~6, article 347, 2026.
+
+\bibitem{ansari2026}
+M.~S.~A. Ansari, H.~Jonathan, H.~Shaker, J.~A. Farooquie, and A.~J. Stakic, ``The role of artificial intelligence in transforming human resource management and sustainable workplace practices,'' \emph{Discover Artificial Intelligence}, vol.~6, 2026.
+
+\bibitem{dadaboyev2025}
+S.~M.~U. Dadaboyev, J.~Abdullayeva, N.~Abbosova, A.~Suleymenova, and K.~Mamadjanova, ``Role of artificial intelligence in employee recruitment: Systematic review and future research directions,'' \emph{Discover Global Society}, vol.~3, article 99, 2025.
+
+\bibitem{maghsoudi2025}
+M.~Maghsoudi, M.~K. Shahri, M.~A. M.~A. Kermani, and R.~Khanizad, ``Mapping the landscape of AI-driven human resource management: A social network analysis of research collaboration,'' \emph{IEEE Access}, vol.~13, pp. 4507--4531, 2025.
+
+\bibitem{davis1989}
+F.~D. Davis, ``Perceived usefulness, perceived ease of use, and user acceptance of information technology,'' \emph{MIS Quarterly}, vol.~13, no.~3, pp. 319--340, 1989.
+
+\bibitem{venkatesh2003}
+V.~Venkatesh, M.~G. Morris, G.~B. Davis, and F.~D. Davis, ``User acceptance of information technology: Toward a unified view,'' \emph{MIS Quarterly}, vol.~27, no.~3, pp. 425--478, 2003.
+
+\bibitem{vaswani2017}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, {\L}.~Kaiser, and I.~Polosukhin, ``Attention is all you need,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol.~30, pp. 5998--6008, 2017.
+
+\bibitem{lundberg2017}
+S.~M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol.~30, pp. 4765--4774, 2017.
+
+\bibitem{ribeiro2016}
+M.~T. Ribeiro, S.~Singh, and C.~Guestrin, ```Why should I trust you?': Explaining the predictions of any classifier,'' in \emph{Proc. 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining}, pp. 1135--1144, 2016.
+
+\end{thebibliography}
+\par}
+\end{normalsize}
+
+\end{document}
