@@ -41,7 +41,7 @@ h3 { font-size: 1rem; margin-bottom: 5px; }
 .subtle-label, .subtle-foot { color: #939bad; font-size: .78rem; }
 .subtle-foot { margin: 15px 0; text-align: right; }
 .screen-center { min-height: 100vh; display: flex; justify-content: center; align-items: center; gap: 12px; color: var(--muted); }
-.spinner { width: 17px; height: 17px; display: inline-block; border: 2px solid #dbd9f8; border-top-color: var(--purple); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: middle; }
+.spinner { width: 17px; height: 17px; display: inline-block; border: 2px solid #dbd9f8; border-top-color: var(--purple); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: middle; background: var(--purple); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { width: 248px; flex: 0 0 248px; height: 100vh; position: sticky; top: 0; background: var(--bg-elevated); border-right: 1px solid var(--line); padding: 27px 17px 14px; display: flex; flex-direction: column; }
@@ -905,3 +905,18 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* Team access */
 .invite-link { margin-top: 1rem; display: grid; gap: 0.5rem; }
 .invite-link code { word-break: break-all; font-size: 0.85rem; }
+
+/* Notifications */
+.topbar-user { display: flex; align-items: center; gap: 0.75rem; }
+.notification-bell { position: relative; }
+.bell-button { position: relative; }
+.bell-badge { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #e5484d; color: #fff; font-size: 0.7rem; line-height: 18px; text-align: center; }
+.notification-panel { position: absolute; right: 0; top: calc(100% + 8px); width: 340px; max-height: 440px; overflow-y: auto; z-index: 50; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); padding: 0.5rem; }
+.notification-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem; }
+.notification-empty { padding: 0.75rem 0.5rem; }
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification-list button { display: grid; gap: 0.15rem; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 0.6rem 0.5rem; color: inherit; cursor: pointer; }
+.notification-list button:hover, .notification-list button:focus-visible { background: rgba(255, 255, 255, 0.05); }
+.notification-list button.unread b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; vertical-align: middle; background: var(--purple); }
+.notification-list span { font-size: 0.85rem; opacity: 0.85; }
+.notification-list small { opacity: 0.6; }

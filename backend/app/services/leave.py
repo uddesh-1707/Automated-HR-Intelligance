@@ -12,6 +12,7 @@ Rules:
 - Approved leave appears in attendance as on_leave / half_day_leave. Paid leave is not loss of pay; unpaid leave is.
 """
 
+import logging
 import math
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -21,6 +22,9 @@ from pymongo.database import Database
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from app.models import AUDIT_LOGS, DEPARTMENTS, EMPLOYEES, LEAVE_ADJUSTMENTS, LEAVE_REQUESTS, LEAVE_TYPES, USERS, new_id
+from app.services import notifications
+
+logger = logging.getLogger(__name__)
 from app.schemas.leave import (
     LeaveAdjustmentCreate,
     LeaveApply,
@@ -333,7 +337,52 @@ def apply(db: Database, user: dict, data: LeaveApply) -> LeaveRequestRead:
         raise HTTPException(status_code=409, detail="Another leave request was submitted at the same moment. Refresh and try again.")
     _audit(db, "leave_applied", user, employee_id=employee["_id"], leave_request_id=request["_id"],
            leave_type=leave_type["code"], start_date=start, end_date=end, days=days)
+    _notify_applied(db, employee, leave_type, request)
     return _serialize(db, [request], user)[0]
+
+
+# --- Notifications (called after the change is saved; never raises) -----------------------------
+
+def _describe(request: dict, leave_type: dict | None = None) -> str:
+    name = (leave_type or {}).get("name") or "Leave"
+    dates = request["start_date"] if request["start_date"] == request["end_date"] else f"{request['start_date']} to {request['end_date']}"
+    return f"{name}, {dates} ({request['days']:g} day{'s' if request['days'] != 1 else ''})"
+
+
+def _approvers(db: Database, employee: dict) -> list[str]:
+    """The manager's account if they have one, otherwise HR."""
+    manager_user = notifications.user_id_for_employee(db, employee.get("manager_id"))
+    return [manager_user] if manager_user else notifications.hr_user_ids(db)
+
+
+def _notify_applied(db: Database, employee: dict, leave_type: dict, request: dict) -> None:
+    try:
+        _send_applied(db, employee, leave_type, request)
+    except Exception:  # noqa: BLE001 - the leave change is already saved; never fail it over a notification
+        logger.exception("Could not notify approvers about leave request %s", request.get("_id"))
+
+
+def _send_applied(db: Database, employee: dict, leave_type: dict, request: dict) -> None:
+    notifications.notify(
+        db, _approvers(db, employee), "leave_requested",
+        f"{employee.get('full_name', 'An employee')} applied for leave",
+        _describe(request, leave_type) + (f". Reason: {request['reason']}" if request.get("reason") else ""),
+        "/leave",
+    )
+
+
+def _notify_employee(db: Database, request: dict, actor: dict, type: str, title: str, note: str | None) -> None:
+    try:
+        _send_to_employee(db, request, actor, type, title, note)
+    except Exception:  # noqa: BLE001 - the leave change is already saved; never fail it over a notification
+        logger.exception("Could not notify the employee about leave request %s", request.get("_id"))
+
+
+def _send_to_employee(db: Database, request: dict, actor: dict, type: str, title: str, note: str | None) -> None:
+    owner = notifications.user_id_for_employee(db, request["employee_id"])
+    if owner and owner != actor["_id"]:
+        leave_type = db[LEAVE_TYPES].find_one({"_id": request["leave_type_id"]}, {"name": 1})
+        notifications.notify(db, [owner], type, title, _describe(request, leave_type) + (f". Note: {note}" if note else ""), "/leave")
 
 
 # --- Deciding and cancelling ----------------------------------------------------------------------
@@ -370,6 +419,7 @@ def decide(db: Database, request_id: str, data: LeaveDecision, user: dict) -> Le
     if result.modified_count != 1:
         raise HTTPException(status_code=409, detail="Someone else decided on this request a moment ago. Refresh to see it.")
     _audit(db, f"leave_{status}", user, employee_id=request["employee_id"], leave_request_id=request_id, note=note)
+    _notify_employee(db, request, user, f"leave_{status}", f"Your leave was {status}", note)
     return _serialize(db, [_request_or_404(db, request_id)], user)[0]
 
 
@@ -392,6 +442,7 @@ def cancel(db: Database, request_id: str, data: LeaveCancel, user: dict) -> Leav
         raise HTTPException(status_code=409, detail="This request changed a moment ago. Refresh to see it.")
     _audit(db, "leave_cancelled", user, employee_id=request["employee_id"], leave_request_id=request_id,
            previous_status=request["status"], reason=reason)
+    _notify_employee(db, request, user, "leave_cancelled", "Your leave was cancelled", reason)
     return _serialize(db, [_request_or_404(db, request_id)], user)[0]
 
 

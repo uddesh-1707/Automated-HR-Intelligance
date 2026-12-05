@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import NotificationBell from "./NotificationBell";
 
 /** Shell for employee self-service. It has no HR navigation and makes no HR API calls. */
 export default function EmployeeLayout() {
@@ -28,7 +29,7 @@ export default function EmployeeLayout() {
         </div>
       </aside>
       <main className="main-shell">
-        <header className="topbar"><span className="breadcrumb">Self-service <i>/</i> {user?.email}</span></header>
+        <header className="topbar"><span className="breadcrumb">Self-service <i>/</i> {user?.email}</span><div className="topbar-user"><NotificationBell /></div></header>
         <div className="page-content"><Outlet /></div>
       </main>
     </div>

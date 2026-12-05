@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     # Interview evaluation links and meeting provider
     evaluation_link_expiry_days: int = Field(default=14, ge=1, le=90)
     hr_invite_expiry_days: int = Field(default=7, ge=1, le=30)
+    # Background jobs (stuck-record cleanup, document expiry reminders). Turn off for one-off scripts or extra workers.
+    scheduler_enabled: bool = True
     evaluation_allow_before_start: bool = False
     meeting_provider: str = "none"  # none | zoom | webhook
     meeting_link_expiry_hours: int = Field(default=24, ge=1, le=720)

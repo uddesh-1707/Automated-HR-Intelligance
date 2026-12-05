@@ -1,0 +1,42 @@
+# Local stack: MongoDB, the API and the web app behind nginx at http://localhost:8080
+#   1. Copy .env.example to .env and set at least JWT_SECRET_KEY (and BOOTSTRAP_ADMIN_* for the first admin).
+#   2. docker compose up --build
+# Values set below override the same keys from .env so the containers can reach each other.
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      FRONTEND_ORIGIN: http://localhost:8080
+      API_PUBLIC_URL: http://localhost:8080/api/v1
+    volumes:
+      - private-files:/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      # Local use only. In production, put a TLS-terminating proxy in front (tokens travel in every request).
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:
+  private-files:

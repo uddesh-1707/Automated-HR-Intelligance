@@ -31,6 +31,8 @@ EMPLOYEE_DOCUMENTS = "employee_documents"
 POLICIES = "policies"
 POLICY_ACKNOWLEDGEMENTS = "policy_acknowledgements"
 HR_INVITES = "hr_invites"
+NOTIFICATIONS = "notifications"
+SCHEDULER_JOBS = "scheduler_jobs"
 
 
 def new_id() -> str:
@@ -103,3 +105,6 @@ def create_indexes(db: Database) -> None:
     db[EMPLOYEE_HISTORY].create_index([("employee_id", 1), ("created_at", -1)])
     db[HR_INVITES].create_index("token_hash", unique=True)
     db[HR_INVITES].create_index([("email", 1), ("created_at", -1)])
+    db[NOTIFICATIONS].create_index([("user_id", 1), ("created_at", -1)])
+    db[NOTIFICATIONS].create_index([("user_id", 1), ("read_at", 1)])
+    db[NOTIFICATIONS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # keep 90 days

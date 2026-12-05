@@ -9,6 +9,7 @@ from app.api.v1.evaluations import router as evaluations_router
 from app.api.v1.interviews import router as interviews_router
 from app.api.v1.interview_workflow import router as interview_workflow_router
 from app.api.v1.leave import router as leave_router
+from app.api.v1.notifications import router as notifications_router
 from app.api.v1.payroll import router as payroll_router
 from app.api.v1.recruitment import router as recruitment_router
 from app.api.v1.self_service import router as self_service_router
@@ -16,6 +17,7 @@ from app.api.v1.self_service import router as self_service_router
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth_router, prefix="/auth", tags=["auth"])
 api_router.include_router(self_service_router, prefix="/me", tags=["employee self-service"])
+api_router.include_router(notifications_router, prefix="/notifications", tags=["notifications"])
 api_router.include_router(attendance_router, prefix="/attendance", tags=["attendance"])
 api_router.include_router(leave_router, prefix="/leave", tags=["leave"])
 api_router.include_router(payroll_router, prefix="/payroll", tags=["payroll"])

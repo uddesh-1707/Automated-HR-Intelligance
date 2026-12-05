@@ -40,6 +40,8 @@ npm test         # vitest
 npm run build
 ```
 
+**Docker (full stack at http://localhost:8080):** copy `.env.example` to `.env`, set `JWT_SECRET_KEY` (and `BOOTSTRAP_ADMIN_*`), then `docker compose up --build`. nginx serves the app and proxies `/api` (including the notifications WebSocket) to the backend. Compose sets `MONGODB_URI`, `FRONTEND_ORIGIN` and `API_PUBLIC_URL` for the containers. **CI:** `.github/workflows/ci.yml` runs backend tests, frontend tests and build, and builds both images.
+
 If a port is already taken, a dev server from an earlier session is probably still running. Its file watcher may be stale, so stop it and start it again. Stopping `npm run dev` can leave its `vite.js` child process holding port 5173; stop that process too.
 
 **End-to-end smoke tests without touching real data:**
@@ -92,7 +94,9 @@ Never create test accounts in the real `peopleflow` database.
     - Return IST `HH:MM` strings for display.
     - In the frontend, use `todayIst()` from `services/attendanceOptions.js`, never the browser's own date.
     - Tests pin time by monkeypatching the service's `_now`.
-13. **UI:** reuse the existing classes (`page-heading`, `panel`, `metric-grid`, `list-panel`, `table-wrap`, `badge`, `form-grid`, `detail-grid`, `side-card`, `metadata`). Add new CSS at the end of `styles.css` under a `/* <Module> */` comment.
+13. **Notifications:** tell people about events with `app.services.notifications.notify(db, user_ids, type, title, body, link)` **after** the change is saved. It never raises. Recipient helpers: `hr_user_ids(db, roles=...)`, `user_id_for_employee(db, employee_id)`. Never put sensitive data (salary, identity or bank document details) in a notification that a recruiter could receive.
+14. **Background jobs:** add a `Job(name, every, run)` to `JOBS` in `app/services/scheduler.py`. Jobs run in a worker thread, are claimed in MongoDB (`scheduler_jobs`) so only one process runs each, and must be idempotent. Tests call job functions directly; the loop never runs in tests.
+15. **UI:** reuse the existing classes (`page-heading`, `panel`, `metric-grid`, `list-panel`, `table-wrap`, `badge`, `form-grid`, `detail-grid`, `side-card`, `metadata`). Add new CSS at the end of `styles.css` under a `/* <Module> */` comment.
 
 ## Feature status (proposal's 11 features)
 
@@ -114,9 +118,9 @@ Never create test accounts in the real `peopleflow` database.
 
 - Recruiters can still approve leave, which affects pay (balance adjustments are admin-only since 2026-12-05).
 - Invitations are not emailed yet: the admin copies the link from the Team access page.
-- Interview plans and emails can stay stuck in "confirming" or "sending" if the process dies mid-step; nothing resets them yet.
 - Resume scoring (`ats_score` and the shortlist assessment) uses parsed resume values, not what the applicant typed on the form. The candidate record keeps the applicant's values.
-- Nobody is notified about leave yet: no email when someone applies or gets a decision. SMTP is already available in `services/email_notifications.py`.
+- Leave notifications are in-app only (bell + live push), not email yet. SMTP is available in `services/email_notifications.py`.
+- Live push reaches connections on the same API process only; other processes pick notifications up on the bell's 60-second poll.
 - Leave carry-forward is done by hand: HR adds an adjustment at the start of the year. The "sandwich rule" (counting a weekend between two leave days) is not applied.
 - **Payroll tax rules are FY 2025-26 (Budget 2025).** Check them against the current Budget before finalizing FY 2026-27 months; they are editable only through `PATCH /payroll/settings` (the UI shows them read-only).
 - Payroll does not yet do: full and final settlement (leave encashment, gratuity, notice recovery), arrears, bonuses or reimbursements, Form 16, PF/ESI challan files, surcharge marginal relief, women's PT exemptions, or a bank transfer file.
@@ -161,8 +165,28 @@ Never create test accounts in the real `peopleflow` database.
   - Skipped (listed on the run): no salary, or salary not in INR.
 - **Outputs:** payslip PDF (PyMuPDF HTML, values escaped; bank account masked), CSV export (formula-injection safe; audited because it contains bank details).
 
+## Notifications and background jobs (reference)
+
+- **Notifications** (`notifications` collection, kept 90 days by a TTL index): `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read-all`, `POST /notifications/{id}/read` (own only, 404 otherwise). Every role uses them.
+- **Live push:** WebSocket `/api/v1/notifications/stream`. The client sends `{"type": "auth", "token": ...}` as the first message (never in the URL), within 10 seconds. Connections from another site's `Origin` and from disabled accounts are refused (close code 1008). The server closes the connection when the token expires; the bell reconnects with backoff and also polls every 60 seconds.
+- **Who is told what:**
+  - Leave applied: the employee's manager (if they have an account), otherwise all HR users.
+  - Leave approved, rejected or cancelled by someone else: the employee.
+  - A document expires within 30 days (once per document and expiry date): the employee and HR. Identity and bank documents go to administrators only.
+  - An interview plan confirmation was interrupted: the HR user who confirmed it.
+- **Background jobs** (`app/services/scheduler.py`, started in `main.py` lifespan, off with `SCHEDULER_ENABLED=false`):
+  - `reset_stuck_records` (every 5 min): emails left in `sending` for 15+ minutes become `unknown` (never `sent`, never retried automatically, as for an ambiguous SMTP failure). Plan confirmations left in `confirming` for 2+ hours become `failed` (a long confirmation is never cut short); HR prepares the plan again (people already booked are skipped). Both are audited.
+  - `document_expiry_reminders` (every 6 h): see above. A document's `expiry_reminder_for` records the date it was reminded for.
+
 ## Changelog
 
+- **2026-12-05:** Phase 1 platform foundations:
+  - In-app notifications with a bell in both layouts (HR and employee), live push over an authenticated WebSocket, and polling as a fallback.
+  - Leave notifications (applied, approved, rejected, cancelled).
+  - Background job scheduler with no new dependency: resets stuck emails and plan confirmations; sends document expiry reminders.
+  - Docker: backend and frontend images, nginx (serves the app and proxies the API and WebSocket), `docker-compose.yml`. CI workflow for GitHub Actions.
+  - Checked with the ECC `code-architect` agent (design), the `fastapi-reviewer` and `security-reviewer` agents (review), and an end-to-end smoke test of the Docker stack through nginx (9/9) against a throwaway database.
+  - Tests: backend 173, frontend 29.
 - **2026-12-05:** Phase 0 hardening (fixes and security):
   - HR (recruiter) signup is now **invite-only**: admin Team access page, `/auth/invites` endpoints, invitation code on the signup page (filled in from the link).
   - `JWT_SECRET_KEY` is required; the random fallback is gone.

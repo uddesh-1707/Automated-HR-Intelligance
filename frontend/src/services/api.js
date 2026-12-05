@@ -33,6 +33,17 @@ export async function apiRequest(path, options = {}) {
   return response.json();
 }
 
+export function getAccessToken() {
+  return sessionStorage.getItem("hrms_access_token");
+}
+
+/** ws:// or wss:// URL for an API path. Works with an absolute API URL or a same-origin one such as "/api/v1". */
+export function websocketUrl(path) {
+  const base = new URL(API_BASE, window.location.href);
+  base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
+  return `${base.toString().replace(/\/$/, "")}${path}`;
+}
+
 export function saveAccessToken(token) {
   sessionStorage.setItem("hrms_access_token", token);
 }

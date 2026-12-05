@@ -6,6 +6,8 @@ import AppLayout from "./AppLayout";
 const mocks = vi.hoisted(() => ({ apiRequest: vi.fn() }));
 
 vi.mock("../services/api", () => ({ apiRequest: mocks.apiRequest }));
+// The bell has its own test; keep it out of this one so the ordered API mocks below stay as they are.
+vi.mock("./NotificationBell", () => ({ default: () => null }));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ user: { email: "hr@example.com", role: "admin" }, logout: vi.fn() })
 }));

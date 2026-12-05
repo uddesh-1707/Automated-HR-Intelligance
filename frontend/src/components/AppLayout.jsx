@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/api";
 import RecruitmentAssistant from "./RecruitmentAssistant";
+import NotificationBell from "./NotificationBell";
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
@@ -54,7 +55,7 @@ export default function AppLayout() {
         </div>
       </aside>
       <main className="main-shell">
-        <header className="topbar"><span className="breadcrumb">People operations <i>/</i> HR workspace</span><div className="topbar-user"><span className="status-dot" /> All systems normal</div></header>
+        <header className="topbar"><span className="breadcrumb">People operations <i>/</i> HR workspace</span><div className="topbar-user"><span className="status-dot" /> All systems normal<NotificationBell /></div></header>
         <div className="page-content"><Outlet /></div>
       </main>
       <div className="assistant-widget" role="complementary" aria-label="Recruitment assistant launcher">

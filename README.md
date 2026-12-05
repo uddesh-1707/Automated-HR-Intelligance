@@ -186,6 +186,18 @@ Configure `VITE_API_URL` to point to the backend `/api/v1` base URL.
 
 Configure backend `FRONTEND_ORIGIN` to match the frontend origin.
 
+## Run with Docker
+
+The whole stack (MongoDB, API, and the web app behind nginx) runs with Docker Compose:
+
+1. Copy `.env.example` to `.env` and set at least `JWT_SECRET_KEY`, `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`.
+2. Run `docker compose up --build`.
+3. Open http://localhost:8080.
+
+nginx serves the React app and proxies `/api` (including the live notifications WebSocket) to the backend, so the browser only talks to one origin. Resumes and employee documents are stored on a Docker volume, never in an image.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the backend and frontend tests, the production build, and both image builds on every pull request.
+
 ## Environment Configuration
 
 Configure the following variables in the repository-root `.env` file.

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from app.models import USERS, create_indexes, new_id
 from app.security import hash_password
 from app.services.llm import resolve_llm_config, validate_llm_config
 from app.services.meetings import validate_meeting_config
+from app.services.scheduler import run_scheduler
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -51,9 +53,19 @@ async def lifespan(app: FastAPI):
     except PyMongoError as exc:
         logger.exception("Unable to connect to configured MongoDB database")
         raise RuntimeError("MongoDB connection failed. Check MONGODB_URI and MONGODB_DATABASE.") from exc
+    stop = asyncio.Event()
+    jobs = asyncio.create_task(run_scheduler(database, stop)) if settings.scheduler_enabled else None
     try:
         yield
     finally:
+        stop.set()
+        if jobs is not None:
+            try:
+                await asyncio.wait_for(jobs, timeout=30)  # let a running job finish before the client closes
+            except asyncio.TimeoutError:
+                # The job's worker thread can't be stopped; it may log an error once the client closes. Jobs are
+                # idempotent, so the next start simply runs it again.
+                logger.warning("Background jobs did not stop in time; a job may be interrupted")
         client.close()
 
 
