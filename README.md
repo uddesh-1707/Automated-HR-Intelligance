@@ -1,211 +1,541 @@
+
 # HRMS Automated Intelligence — Recruitment MVP
 
-This workspace contains the first implementation of the recruitment MVP described in [TECHNICAL_DOCUMENTATION.md](./TECHNICAL_DOCUMENTATION.md) and [PROJECT_STRUCTURE_AND_FEATURES.md](./PROJECT_STRUCTURE_AND_FEATURES.md). It follows the documented FastAPI and React/Vite structure and uses MongoDB for backend persistence. The backend currently focuses on private HR recruitment workflows; it does not replace or implement the other HR modules listed in the architecture documents.
+This repository contains the first implementation of the recruitment MVP described in [`TECHNICAL_DOCUMENTATION.md`](./TECHNICAL_DOCUMENTATION.md) and [`PROJECT_STRUCTURE_AND_FEATURES.md`](./PROJECT_STRUCTURE_AND_FEATURES.md).
 
-## MVP workflows
+The implementation follows a **FastAPI + React/Vite + MongoDB** architecture. It currently covers recruitment workflows only and does not implement every HR module described in the broader architecture.
 
-- **HR account access:** Signup uses email and password and creates recruiter-role accounts only; administrator accounts can only be configured through the backend bootstrap settings. Passwords use Argon2 hashing, API access uses expiring JWTs, and HR routes require a valid bearer token.
-- **Google Forms intake:** An installable Google Apps Script trigger reads a candidate's uploaded file from Drive and sends its bytes to a secret-protected backend endpoint. Applications require an active job and are deduplicated by normalized email and job.
-- **Public job applications:** HR can create and publish roles with job criteria, deadlines, skill requirements, mandatory qualifications, custom questions, and a configurable 100-point ATS scoring model. Published roles get a public candidate form; the server enforces job status and opening/deadline times.
-- **Resume review:** PDF, DOCX, and UTF-8 TXT resumes (5 MB maximum by default) are stored under a private, non-static directory. The parser extracts only text-backed email, phone, known skill terms, experience phrases, and education lines. Candidate name and job title come from the submitted form; parsing does not guess them. Applications start in `needs_review`; HR can review/edit details before advancing.
-- **Semantic ATS matching:** When OpenAI-compatible embeddings and Pinecone are configured, background processing embeds privacy-filtered resume chunks into one shared Pinecone index, retrieves criterion-specific evidence, and stores a hybrid, weighted assessment in MongoDB. Without both services, applications remain saved with matching marked `pending`; no keyword-only score is presented as semantic.
-- **Pipeline and interviews:** Search and filter applications, inspect and download resumes as an authenticated HR user, create job roles, and schedule/edit/cancel/complete interviews. Round-based Google Calendar events send invitations only after HR confirms the scheduling plan.
-- **Recruitment assistant:** A configured OpenAI-compatible chat model can call bounded MongoDB, semantic-search, schedule-plan, and email-draft tools. Tool actions never bypass backend authorization; scheduling requires explicit HR confirmation and email tools only save drafts.
-- **Google Forms guide:** The frontend includes the required form field list, a configurable Apps Script example, secret handling guidance, trigger setup, and a test workflow.
+## Table of Contents
 
-## Local setup (Windows PowerShell)
+- [MVP Features](#mvp-features)
+- [Technology Stack](#technology-stack)
+- [Prerequisites](#prerequisites)
+- [Local Setup](#local-setup)
+- [Environment Configuration](#environment-configuration)
+- [Recruitment Workflows](#recruitment-workflows)
+- [Optional Integrations](#optional-integrations)
+- [API Overview](#api-overview)
+- [Security and Data Privacy](#security-and-data-privacy)
+- [Testing](#testing)
+- [Troubleshooting](#troubleshooting)
+- [Current Limitations](#current-limitations)
 
-### 1. Backend
+## MVP Features
 
-From the repository root:
+### 1. HR Authentication and Authorization
+
+- HR users can register using email and password.
+- Public signup creates recruiter-role accounts only.
+- Administrator accounts are configured through backend bootstrap settings.
+- Passwords are securely hashed using Argon2.
+- API authentication uses expiring JWT tokens.
+- Protected HR routes require valid bearer-token authentication.
+
+### 2. Job Management and Applications
+
+- Create, edit, publish, close, and archive job openings.
+- Configure job descriptions, responsibilities, skills, mandatory qualifications, deadlines, and custom questions.
+- Configure a weighted ATS scoring model totaling 100 points.
+- Generate public application URLs for published jobs.
+- Validate application dates, job status, and required questions on the backend.
+- Prevent duplicate applications using normalized candidate email and job.
+
+### 3. Resume Upload and Parsing
+
+- Supports PDF, DOCX, and UTF-8 TXT resumes.
+- Default maximum resume size: 5 MB.
+- Stores resumes in a private directory rather than a publicly accessible folder.
+- Extracts text-backed email addresses, phone numbers, known skills, experience phrases, and education lines.
+- Candidate names and job titles come from submitted application forms.
+- Applications initially enter the `needs_review` status.
+- HR can review and edit extracted candidate information.
+
+### 4. Semantic ATS Matching
+
+- Uses an OpenAI-compatible embeddings provider and Pinecone.
+- Stores resume embeddings in a shared Pinecone index.
+- Retrieves criterion-specific evidence for job requirements.
+- Generates weighted assessments stored in MongoDB.
+- Supports retrying failed or pending matching processes.
+- Does not generate fabricated semantic scores when required services are unavailable.
+- Distinguishes `not_evidenced` from `contradicted` requirements.
+
+### 5. Recruitment Pipeline
+
+- Search and filter candidate applications.
+- View candidate profiles and resume details.
+- Download resumes through authenticated HR routes.
+- Track candidate application and interview statuses.
+- Generate explainable resume-shortlisting assessments.
+- Configure weighted scoring criteria and thresholds.
+
+### 6. Interview Management
+
+- Configure multiple interview rounds.
+- Set interviewer email addresses, duration, prerequisites, working hours, and slot intervals.
+- Generate interview scheduling plans.
+- Require explicit HR confirmation before saving schedules and sending emails.
+- Generate unique interviewer evaluation links.
+- Support `Passed`, `Failed`, and `On Hold` evaluation outcomes.
+- Automatically determine eligibility for subsequent rounds using recorded outcomes.
+
+**Current interview workflow:** Interviews are scheduled and confirmed through email. Google Calendar is optional and read-only for interviewer/HR availability checks. The application does not create Google Calendar events or invitations.
+
+### 7. AI Recruitment Assistant
+
+- Uses a configured LLM provider.
+- Supports bounded MongoDB search and semantic-evidence lookup.
+- Prepares interview scheduling plans.
+- Drafts candidate emails.
+- Uses backend authorization and validation for tool execution.
+- Requires explicit HR confirmation before booking interviews.
+- Restricts assistant functionality to HR-related tasks.
+
+## Technology Stack
+
+| Component | Technology |
+|---|---|
+| Frontend | React.js, Vite |
+| Backend | Python, FastAPI |
+| Database | MongoDB |
+| Authentication | JWT, Argon2 |
+| Resume Processing | PDF, DOCX, TXT parsing |
+| Semantic Search | OpenAI-compatible Embeddings, Pinecone |
+| AI Assistant | OpenAI-compatible LLM providers |
+| Email | SMTP |
+| Calendar Availability | Google Calendar API (optional, read-only) |
+| Meeting Integration | Zoom OAuth / Webhook |
+| Testing | Pytest, Frontend Test Framework |
+
+## Prerequisites
+
+Install the following before starting:
+
+- Python compatible with backend requirements.
+- Node.js and npm.
+- MongoDB local installation or MongoDB Atlas account.
+- Git.
+- PowerShell for the Windows commands below.
+
+External services such as Pinecone, an LLM provider, SMTP, Google Calendar, and Zoom are optional.
+
+## Local Setup
+
+### 1. Clone the Repository
+
+```bash
+git clone YOUR_REPOSITORY_URL
+cd YOUR_REPOSITORY_NAME
+```
+
+### 2. Backend Setup
+
+Open PowerShell from the repository root:
 
 ```powershell
 cd backend
+
 python -m venv .venv
+
 .\.venv\Scripts\Activate.ps1
+
 python -m pip install -r requirements-dev.txt
-if (-not (Test-Path ..\.env)) { Copy-Item ..\.env.example ..\.env }
+
+if (-not (Test-Path ..\.env)) {
+    Copy-Item ..\.env.example ..\.env
+}
 ```
 
-Edit the repository-root `.env`:
+Configure the repository-root `.env` file.
 
-1. Set `JWT_SECRET_KEY` to the output of `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-2. Set `MONGODB_URI` to your local MongoDB connection (`mongodb://localhost:27017`) or MongoDB Atlas URI, and set `MONGODB_DATABASE` (default `peopleflow`). Do not commit credentials included in an Atlas URI.
-3. Set both `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` to create the first administrator. Use a unique password with at least 12 characters. The bootstrap account is created once and later environment changes do not reset its password.
-4. Set `GOOGLE_FORMS_INTEGRATION_SECRET` to a separate random value of at least 32 characters to enable the intake endpoint. Leave it unset/blank to keep the integration disabled.
-5. To enable actual semantic matching, set `EMBEDDING_API_KEY` and `PINECONE_API_KEY`; set the Pinecone serverless region/cloud and ensure the configured index name is available. `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` must match the Pinecone index dimensions. A Pinecone index is created at first processing if one does not exist. Leave either API key unset to keep applications pending rather than returning fabricated matches.
-6. To enable the interactive recruitment assistant, set `AGENT_API_KEY` and `AGENT_MODEL`. For an OpenAI-compatible provider, set `AGENT_API_BASE_URL` to its documented API endpoint. This key is separate from `EMBEDDING_API_KEY`; without it the assistant returns a clear service-disabled response instead of pretending to be an AI agent. Candidate details and tool results used in a conversation are sent to the configured model provider, so configure a provider approved for your data.
-7. Set `PUBLIC_APPLICATION_URL` to the frontend public apply URL root (default `http://localhost:5173/apply`).
-8. Keep `RESUME_STORAGE_DIR` outside any web-served/public folder. For local development the default is `backend/private_uploads`.
-
-Start the API:
+Start the backend:
 
 ```powershell
 uvicorn app.main:app --reload
 ```
 
-The API connects to MongoDB on startup, verifies connectivity, and creates required unique/search indexes before accepting requests. The API runs at `http://localhost:8000`; interactive API documentation is at `http://localhost:8000/docs`. Run these commands from `backend`; configuration is loaded from the repository-root `.env`.
+Backend URL:
 
-For MongoDB Atlas, set `MONGODB_URI` to the cluster's SRV connection string and add the backend's IP to the Atlas network access list. Keep this URI in the local `.env`; never commit database credentials.
+`http://localhost:8000`
 
-### 2. Frontend
+API documentation:
 
-In another PowerShell window, from the repository root:
+`http://localhost:8000/docs`
+
+The backend connects to MongoDB, verifies connectivity, and creates required indexes during startup.
+
+### 3. Frontend Setup
+
+Open another PowerShell terminal:
 
 ```powershell
 cd frontend
+
 Copy-Item .env.example .env.local
+
 npm install
+
 npm run dev
 ```
 
-Open the Vite URL (normally `http://localhost:5173`). `VITE_API_URL` must point to the backend's `/api/v1` base URL. The API's `FRONTEND_ORIGIN` must match the frontend origin.
+Frontend URL:
 
-### 3. First sign-in
+`http://localhost:5173`
 
-Sign in with the bootstrap administrator values from the repository-root `.env`. HR teammates can create recruiter accounts using their email and password from the signup screen. Signup always assigns the recruiter role; administrator access is only created through the backend bootstrap settings.
+Configure `VITE_API_URL` to point to the backend `/api/v1` base URL.
 
-Create one or more active roles under **Recruitment → Open a role** before configuring the Google Form's Job title choices.
+Configure backend `FRONTEND_ORIGIN` to match the frontend origin.
 
-Create a role from **Recruitment** and save it as a draft. Add a job description or responsibilities and publish it to generate a shareable `/apply/<token>` URL. Public applications accept PDF or DOCX resumes and are validated against opening dates, deadlines, and required custom questions. The existing Google Forms integration remains available for organizations that need their Drive-based submission flow.
+## Environment Configuration
 
-### Configure semantic matching
+Configure the following variables in the repository-root `.env` file.
 
-Semantic processing requires an embedding provider API key and Pinecone credentials:
+### Required Configuration
 
-- `EMBEDDING_API_KEY`: key for the OpenAI embeddings API used with `EMBEDDING_MODEL` (default `text-embedding-3-small`).
-- `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_MODEL_VERSION`: model/dimension/version used for both job criteria and resume chunks.
-- `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `PINECONE_CLOUD`, `PINECONE_REGION`: Pinecone serverless index settings. The API creates one shared index with the configured dimension if it does not exist.
-- `MATCHING_SCORING_VERSION`: records the scoring logic version alongside every result.
+| Variable | Description |
+|---|---|
+| `JWT_SECRET_KEY` | Secret used to sign JWT tokens |
+| `MONGODB_URI` | MongoDB connection URI |
+| `MONGODB_DATABASE` | MongoDB database name; default is `peopleflow` |
+| `BOOTSTRAP_ADMIN_EMAIL` | Initial administrator email |
+| `BOOTSTRAP_ADMIN_PASSWORD` | Initial administrator password |
+| `FRONTEND_ORIGIN` | Frontend origin |
+| `PUBLIC_APPLICATION_URL` | Public application form URL |
+| `RESUME_STORAGE_DIR` | Private resume storage directory |
 
-The local API uses FastAPI background tasks because this checkout does not include a durable worker/queue. Resume parsing and initial application storage are synchronous; embedding and matching are enqueued after the response. Configure a persistent task worker before deploying to a multi-worker/production environment. A failed/pending application can be retried from its HR candidate details page; resume chunk IDs are stable per application/model version so Pinecone upserts are idempotent. A model-version change creates a new vector ID/filter namespace and requires re-running matching.
+Generate a secure JWT secret:
 
-Matching is decision support only: exact skills, experience, education and criterion-specific semantic evidence are combined using per-job weights that must total 100. Mandatory criteria that are not explicitly verified are flagged for HR; they do not automatically reject a person. Original resume text is not copied into MongoDB; Pinecone receives relevant chunks with emails, phone numbers, and the candidate name redacted.
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
 
-### HR-approved candidate email
+Use a unique bootstrap administrator password with at least 12 characters.
 
-Candidate emails are prepared as saved drafts on the candidate review page. HR must review the recipient, subject, and full message and explicitly approve sending. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_STARTTLS` in the private repository-root `.env` to enable delivery. Leave `SMTP_HOST` or `SMTP_FROM_EMAIL` blank to disable sending; approval then returns a visible configuration error and does not record the message as sent. A send attempt is protected against duplicate sends for the same application and email type. Delivery is recorded as sent only after the SMTP server accepts the message; this does not guarantee inbox delivery.
+### Optional Configuration
 
-### Multi-round interviews and Google Calendar
+| Feature | Environment Variables |
+|---|---|
+| Google Forms | `GOOGLE_FORMS_INTEGRATION_SECRET` |
+| Semantic Matching | `EMBEDDING_API_KEY`, `PINECONE_API_KEY` |
+| Pinecone | `PINECONE_INDEX_NAME`, `PINECONE_CLOUD`, `PINECONE_REGION` |
+| AI Assistant | `AGENT_API_KEY`, `AGENT_MODEL`, `AGENT_API_BASE_URL` |
+| LLM Provider | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` |
+| SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_STARTTLS` |
+| Google Calendar | `GOOGLE_CALENDAR_SERVICE_ACCOUNT_FILE` and configured calendar IDs |
+| Zoom | `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` |
+| Meeting Provider | `MEETING_PROVIDER` |
 
-In **Interviews**, configure rounds for each job: name/order, duration, required interviewer email addresses, prerequisites, working hours, slot interval, and meeting link/location. A prerequisite is eligible only after its interview is completed with an explicitly recorded `Passed` outcome. Completed interviews without an outcome remain pending evaluation. Failure or hold outcomes never advance automatically.
+Never commit `.env` files, API keys, database credentials, or service-account JSON files.
 
-The scheduling assistant accepts an HR instruction and prepares a candidate/slot plan. It checks the configured host and required interviewer calendars, HRMS bookings, progression outcomes, and the requested window. **Nothing is booked until HR reviews the plan and presses Confirm.** Availability is checked again immediately before creating each event. Google Calendar sends attendee invitations only after confirmation; booking results and failures are recorded in HRMS and audit logs. Candidate calendar availability is intentionally not checked, per the product instruction; candidates receive the confirmed event invitation. The default scheduling window remains seven days (maximum 30 days); this honors the prior scheduling policy rather than the attached prompt's proposed three-day window.
+## Recruitment Workflows
 
-The conversational assistant uses the configured chat model with a fixed tool allowlist. Search, semantic-evidence lookup, schedule-plan creation, and email drafting are performed by backend tools with server-side validation. Scheduling plans are persisted and can only be booked through the separate explicit confirmation action. “Next round” is inferred only when eligible candidates point to one common configured round; otherwise the workflow asks HR to clarify. HR may authorize a progression override on a candidate profile by selecting a round, recording a reason, and explicitly confirming; the override is audited and does not alter the original outcome, rejection, or hiring decision.
+### 1. Administrator and HR Login
 
-Candidate email drafts can be listed, edited, previewed, and deleted while unsent. Interview invitation drafts require a scheduled interview and use its persisted time, timezone, round, and location; they are not sent until HR approves. Sent emails become read-only history. An explicit SMTP recipient rejection can be retried once per attempt through a new approved record. An ambiguous SMTP failure is marked unknown and is not retried because SMTP does not guarantee exactly-once delivery.
+1. Start the backend and frontend.
+2. Sign in using the bootstrap administrator credentials.
+3. HR teammates can register using their email and password.
+4. Signup automatically assigns the recruiter role.
 
-To enable real Google Calendar reads and bookings:
+### 2. Create and Publish Jobs
 
-1. In Google Cloud Console, create or select a project, enable the **Google Calendar API**, and create a service account. Restrict access to the minimum required.
-2. Create a service-account JSON key only if your deployment requires key-file authentication. Store it outside the repository in a protected location and set `GOOGLE_CALENDAR_SERVICE_ACCOUNT_FILE` to its absolute path. Never commit this file or paste its contents into `.env.example`.
-3. Share the host calendar identified by `GOOGLE_CALENDAR_HOST_ID` with the service-account email as an editor. Share each required interviewer calendar with it as a reader. If a round requires HR attendance, set `GOOGLE_CALENDAR_HR_ID` to that HR user's calendar email/ID and share it as a reader. Google Workspace policies may prevent external service-account sharing.
-4. Set `GOOGLE_CALENDAR_HOST_ID` to the actual ID of the writable shared host calendar. Do not use `primary` unless the service account itself has a writable primary calendar. In each job's round configuration, use interviewer email/calendar IDs the service account can read. HR-required rounds cannot be scheduled until `GOOGLE_CALENDAR_HR_ID` is configured.
-5. Install backend requirements and restart the API. A missing key file or calendar permissions are shown as scheduling failures; HRMS will not claim events were booked when Calendar is unavailable.
+1. Navigate to **Recruitment**.
+2. Select **Open a role**.
+3. Enter job details and responsibilities.
+4. Add required and preferred skills.
+5. Configure mandatory qualifications.
+6. Configure scoring weights and custom questions.
+7. Save the job as a draft.
+8. Publish the job to generate a public application URL.
 
-#### Interview automation workflow
+### 3. Candidate Applications
 
-1. **Plan** (Interviews page or chatbot, e.g. "Schedule interviews for the 4 shortlisted candidates for Technical Round 2"). The job, round, candidate names/count and eligibility (recorded `Passed` outcomes for the round's prerequisites) are resolved; interviewer, HR and HRMS calendars are checked within the round's working hours. Candidate calendars are not checked (not supported). Nothing is booked or emailed yet, and a newer plan for the same job/round supersedes older unconfirmed ones.
-2. **Confirm.** Calendar events are created, each booked candidate's `pipeline_status` becomes `Shortlisted for <round>` (stage `interview`), unselected candidates are untouched, and the shortlisting email to the candidate plus a notification to each interviewer are sent.
-3. **Track.** Your Schedule shows candidate, job, round, date/time, interviewer, meeting link, interview status, pipeline status and email status from MongoDB, refreshed after every booking, on tab focus and every minute. Recording an outcome updates the status (`Passed`, `Not selected after`, `On hold after`) and makes the candidate eligible for the next round.
-4. **Retry.** Emails are logged before sending with deterministic idempotency keys, so confirming twice or pressing *Retry sending emails* never sends a message twice. If SMTP is not configured the booking still succeeds and the UI says the emails were not sent.
+Candidates can apply through:
 
-### Email-based interview automation (current workflow)
+- Public job application forms.
+- Configured Google Forms integration.
 
-Interviews are scheduled and confirmed **by email; no Google Calendar events or invitations are created**. Interviewer availability comes from HRMS bookings and, optionally, a *read-only* Google Calendar connection (service account); without it the plan says availability was checked against HRMS bookings only.
+The backend validates job status, application deadlines, required questions, and duplicate submissions.
 
-1. **Plan** in the Interviews page or the chatbot. HR must **confirm** before anything is saved or emailed.
-2. **Confirm** saves the interview, marks the candidate `Shortlisted for <round>`, generates a temporary meeting link (if a provider is configured), and emails the candidate (congratulations, passed previous round when applicable, date/time/timezone, instructions, link) and the interviewer (candidate name/email/phone, job title and description, resume attached plus a secure resume link, round, time, and a **unique evaluation link**).
-3. The interviewer opens `/evaluate/<token>` (no login), reviews the candidate and resume, and submits **Passed / Failed / On Hold** with feedback. Tokens are unguessable, stored only as hashes, expire (`EVALUATION_LINK_EXPIRY_DAYS`), cover one interview and are revoked when the interview is cancelled or rescheduled. The first final outcome wins; On Hold can be resolved later; a pass makes the candidate eligible for the next configured round. Sending an email never marks anyone Passed.
-4. A later round needs a **recorded Passed outcome** in its prerequisite rounds (configured prerequisites, otherwise the immediately preceding round). Wording in a chat instruction never counts as a pass.
-5. Emails are logged before sending with idempotency keys; failures keep the schedule and can be retried safely.
+Applications are initially stored with `needs_review` status.
 
-**Meeting links.** `MEETING_PROVIDER=zoom` (server-to-server OAuth app: `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`; waiting room on) or `webhook` (your service returns `{"join_url": "https://...", "meeting_id": "..."}` for `create`/`delete` actions). Links are unique per interview, recorded with an expiry (`MEETING_LINK_EXPIRY_HOURS` after the interview ends; overdue links are deleted at the provider when schedules are listed) and deleted at the provider on cancel/reschedule. With `none`, HRMS reports that no link could be generated and never fabricates a URL.
+### 4. Resume Shortlisting
 
-### Resume shortlisting
+The shortlist assessment can evaluate:
 
-Each application gets an explainable assessment (`/recruitment/jobs/{id}/shortlist`, or the **Shortlist resumes** button): required/preferred skill evidence (exact, synonym/abbreviation, spelling variant, semantic embedding, quote-verified LLM), relevant projects/internships, responsibility alignment, experience, a configurable weighted score, and a verdict. `not_evidenced` (no evidence found) is kept distinct from `contradicted` (the resume says the candidate lacks it). A candidate is never marked not eligible just for different wording. Weights, thresholds, the semantic threshold, the default limit and extra synonyms are `.env` settings (see `.env.example`).
+- Required and preferred skills.
+- Exact skill matches.
+- Synonyms and abbreviations.
+- Spelling variations.
+- Semantic evidence.
+- Relevant projects and internships.
+- Job responsibility alignment.
+- Experience and education evidence.
+- Configurable scoring weights and thresholds.
 
-### LLM provider
+The system distinguishes missing evidence from contradictory evidence. Shortlisting is decision support, not automatic rejection.
 
-`LLM_PROVIDER` (`openai`, `openai_compatible`, `anthropic`), `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_TEMPERATURE` select the provider; adapters in `app/services/llm/` hide provider differences, and invalid settings stop startup with a clear message. The assistant answers HR tasks only and declines other requests without calling the model.
+### 5. Interview Scheduling
 
-#### Troubleshooting "Google Calendar ... calendar was not found" (HTTP 404) / "access denied" (403)
+The current workflow is email-based.
 
-Open **Interviews → Plan interview rounds → Check Google Calendar connection**. It tests the host calendar, the optional HR calendar, and every interviewer configured for the job's rounds, and names the exact calendar that fails plus the service-account email to share it with. Typical causes:
+1. Configure interview rounds and prerequisites.
+2. Select eligible candidates.
+3. Generate an interview scheduling plan.
+4. Review the proposed candidate and interviewer slots.
+5. Explicitly confirm the plan.
+6. HRMS saves interview details and sends notification emails.
+7. Interviewers receive unique evaluation links.
+8. Interviewers submit feedback and an outcome.
+9. Candidates with a recorded `Passed` outcome can become eligible for the next configured round.
 
-- `GOOGLE_CALENDAR_HOST_ID` is empty or `primary` (service accounts have no usable `primary`). Set it to the ID of a real calendar — for a normal Google account this is the calendar owner's Gmail address (Calendar → Settings and sharing → Integrate calendar → Calendar ID).
-- That calendar (or an interviewer's calendar listed in the round) has not been shared with the service-account email (`client_email` in the JSON key) with **Make changes to events**.
-- The Google Calendar API is not enabled in the service account's Cloud project.
-- Google rejects attendee invitations from a service account unless Google Workspace domain-wide delegation is configured (`forbiddenForServiceAccounts`); on a personal Gmail account events cannot invite the candidate automatically.
+Candidate calendar availability is not checked.
 
-Restart the backend after changing `.env`.
+Google Calendar can optionally provide read-only interviewer/HR availability information. Interview events and invitations are not created through Google Calendar.
 
-Google Calendar invitations are generated by the Calendar API with `sendUpdates=all`; there is no separate SMTP interview invitation. Calendar availability must be readable for every configured participant, and event creation requires write access to the host calendar. Rescheduling a Google Calendar event rechecks the newly selected time and is audited; if external calendar access is unavailable, resolve the reported issue before relying on the HRMS record as a calendar booking.
+### 6. Interview Evaluation
 
-## Google Forms and Drive integration
+Interviewers access:
 
-### Required form questions
+`/evaluate/<token>`
 
-The provided script uses these titles by default (change `CONFIG` in the script if your form uses different titles):
+The evaluation page:
 
-1. `Candidate name` — short answer, required
-2. `Email address` — short answer with email validation, required
-3. `Phone number` — short answer, optional
-4. `Job title` — dropdown, required; value must exactly match an active HRMS job
-5. `Resume` — Google Forms file-upload question; PDF, DOCX, or TXT, maximum 5 MB
+- Does not require an HR login.
+- Displays relevant candidate and resume information.
+- Uses unique, expiring evaluation tokens.
+- Supports `Passed`, `Failed`, and `On Hold`.
+- Records interviewer feedback.
+- Requires recorded prerequisite passes for subsequent rounds.
 
-### Configure and install the trigger
+Sending an interview email does not automatically mark a candidate as passed.
 
-1. Deploy the backend on a trusted HTTPS origin and configure its `GOOGLE_FORMS_INTEGRATION_SECRET` in the backend environment. Restart/redeploy the backend after changing environment values.
-2. Sign in to the HRMS and open **Application intake**. Copy the Apps Script example. Replace `CONFIG.endpoint` with `https://YOUR-DOMAIN/api/v1/recruitment/google-forms/applications` and update the question titles to match the form.
-3. Open the form's linked Apps Script project (or create one at `script.google.com`) and add the script. In **Project Settings → Script properties**, set `HRMS_INTEGRATION_SECRET` to the same secret as the backend. Do not put this secret in the form, frontend, or a public repository.
-4. In **Triggers**, add an installable trigger for `onFormSubmit` with event source **From form** and event type **On form submit**. Authorize the script as the trusted form owner; it needs Drive access for the uploaded file and permission to call the HRMS HTTPS endpoint.
-5. Submit a test application with a small supported resume. The script uses `DriveApp.getFileById()` to read the Drive upload and sends its bytes as base64 over HTTPS to the protected API. Confirm the API returns success and the application appears in **Needs review**. Check Apps Script **Executions** and backend logs for failures; the script fails visibly on non-2xx responses.
+### 7. Meeting Link Generation
 
-The trigger must run with an account that can access the uploaded Drive files. If the Google Workspace policy does not permit Apps Script Drive access or external URL fetch, the integration cannot transfer files until that policy is addressed. Keep job dropdown options in sync with active HRMS roles. The endpoint is disabled when no integration secret is configured; arbitrary anonymous application submission is not supported.
+Supported configurations:
 
-## API and data notes
+- `zoom`: Uses server-to-server OAuth.
+- `webhook`: Uses an external meeting service.
+- `none`: Does not generate a meeting link.
 
-- API prefix: `/api/v1`
-- Authentication: `POST /auth/login`, `POST /auth/signup` (email/password; creates recruiter role only), and `GET /auth/me`
-- Jobs and candidate applications: `/recruitment/jobs`, `/recruitment/applications`, `/recruitment/dashboard/summary`
-- Public job/apply routes: `GET /recruitment/public/jobs/{public_token}` and `POST /recruitment/public/jobs/{public_token}/applications`
-- Job lifecycle: `PATCH /recruitment/jobs/{job_id}`, `POST /recruitment/jobs/{job_id}/publish`, `/close`, and `/archive`
-- Semantic matching: `/recruitment/applications/{id}/rerun-matching`, `/match-details`, `/recruitment/jobs/{id}/matching-status`, and `/recruitment/jobs/{id}/semantic-search`
-- Resume download: `/recruitment/applications/{application_id}/resume` (bearer token required)
-- Google intake: `POST /recruitment/google-forms/applications` with `X-Integration-Key`
-- Interviews: `/interviews` (create/list), `/interviews/{id}` (edit/status update)
-- Candidate details are stored separately from applications, with unique MongoDB indexes for email and candidate/job applications.
-- Interview instants are persisted in UTC; the IANA timezone is saved separately and returned with the schedule.
-- MongoDB connection settings are `MONGODB_URI` and `MONGODB_DATABASE`. The backend validates the connection and ensures indexes at startup; it does not use SQLite, SQLAlchemy, or Alembic.
-- Resume metadata and a SHA-256 digest are stored in the database; raw files remain in private storage, not under frontend assets or a static route. Back up that storage directory securely alongside the database.
-- The parser is deterministic and dependency-based, not an LLM parser. It does not infer candidate names, education credentials, or other details absent from resume text. Scanned/image-only PDFs and malformed documents receive a visible parsing error and do not create an application.
-- The AI assistant requires a configured model provider (`AGENT_API_KEY` and `AGENT_MODEL`); semantic search additionally requires embedding and Pinecone configuration. SMTP sending and real Google Calendar operations also require valid external configuration and permissions. No durable background queue exists in this checkout; resume processing uses FastAPI background tasks.
+The webhook provider must return a response containing:
 
-## Tests and build
+```json
+{
+  "join_url": "https://meeting.example/join/...",
+  "meeting_id": "meeting-123"
+}
+```
 
-From `backend` with the virtual environment active:
+HRMS does not fabricate meeting URLs when the provider is unavailable.
+
+### 8. Candidate Email Automation
+
+HR can prepare, edit, preview, and delete unsent candidate email drafts.
+
+Emails require explicit HR approval before sending.
+
+Interview confirmation sends candidate and interviewer notifications after HR approves the scheduling plan.
+
+SMTP must be configured for actual email delivery.
+
+Email sending is protected by idempotency keys and delivery-status tracking. SMTP acceptance does not guarantee final inbox delivery.
+
+## Optional Integrations
+
+### Google Forms and Google Drive
+
+The integration uses Google Apps Script to retrieve uploaded resumes from Google Drive and send them to the protected HRMS backend endpoint.
+
+Required Google Form fields:
+
+| Field | Type | Required |
+|---|---|---|
+| Candidate name | Short answer | Yes |
+| Email address | Email validation | Yes |
+| Phone number | Short answer | No |
+| Job title | Dropdown | Yes |
+| Resume | File upload | Yes |
+
+Supported resume formats: PDF, DOCX, and TXT.
+
+Configuration steps:
+
+1. Set `GOOGLE_FORMS_INTEGRATION_SECRET` in the backend `.env`.
+2. Open **Application intake** in HRMS.
+3. Copy the provided Apps Script example.
+4. Configure the backend HTTPS endpoint.
+5. Set `HRMS_INTEGRATION_SECRET` in Apps Script project properties.
+6. Create an installable `onFormSubmit` trigger.
+7. Authorize Google Drive and external request permissions.
+8. Submit a test application.
+9. Verify the application appears in **Needs review**.
+
+The integration endpoint remains disabled when the secret is not configured.
+
+### Google Calendar Availability
+
+Google Calendar is optional and read-only.
+
+To enable availability checks:
+
+1. Create or select a Google Cloud project.
+2. Enable the Google Calendar API.
+3. Create a service account.
+4. Store its JSON key securely outside the repository.
+5. Configure `GOOGLE_CALENDAR_SERVICE_ACCOUNT_FILE`.
+6. Share required interviewer and HR calendars with the service-account email using read permissions.
+7. Configure the corresponding calendar IDs.
+8. Restart the backend and verify calendar access.
+
+If Calendar is unavailable, scheduling uses HRMS bookings only.
+
+## API Overview
+
+All API routes use the `/api/v1` prefix.
+
+| Module | Endpoint |
+|---|---|
+| Login | `POST /auth/login` |
+| Signup | `POST /auth/signup` |
+| Current User | `GET /auth/me` |
+| Jobs | `/recruitment/jobs` |
+| Applications | `/recruitment/applications` |
+| Dashboard | `/recruitment/dashboard/summary` |
+| Public Jobs | `GET /recruitment/public/jobs/{public_token}` |
+| Public Applications | `POST /recruitment/public/jobs/{public_token}/applications` |
+| Resume Download | `/recruitment/applications/{application_id}/resume` |
+| Semantic Matching | `/recruitment/applications/{id}/rerun-matching` |
+| Matching Details | `/recruitment/applications/{id}/match-details` |
+| Google Forms Intake | `POST /recruitment/google-forms/applications` |
+| Interviews | `/interviews` |
+
+For complete API schemas and request examples, use:
+
+`http://localhost:8000/docs`
+
+## Security and Data Privacy
+
+- Passwords are hashed using Argon2.
+- API authentication uses expiring JWT tokens.
+- Administrator accounts are created through backend bootstrap configuration.
+- Candidate information is stored separately from applications.
+- MongoDB unique indexes enforce candidate and application uniqueness.
+- Original resume text is not copied into MongoDB.
+- Resume files are stored in private storage.
+- Resume metadata and SHA-256 digests are stored in MongoDB.
+- Emails, phone numbers, and candidate names are redacted before resume chunks are sent to Pinecone.
+- Interview evaluation tokens are stored as hashes and have an expiry.
+- Backend tools enforce server-side authorization.
+- External AI providers receive candidate information and tool results used in conversations; use an organization-approved provider.
+- ATS scores and AI assessments are decision-support tools and should be reviewed by HR.
+
+## Testing
+
+### Backend Tests
+
+Run from the `backend` directory:
 
 ```powershell
 pytest
 ```
 
-From `frontend`:
+Backend tests cover:
+
+- Authentication.
+- Recruiter-only signup.
+- Google Forms secret and payload validation.
+- Private resume storage and downloads.
+- Duplicate applications.
+- Resume parsing.
+- Interview validation and status transitions.
+
+### Frontend Tests
+
+Run from the `frontend` directory:
 
 ```powershell
 npm test
+```
+
+### Frontend Production Build
+
+```powershell
 npm run build
 ```
 
-Backend tests use an in-memory MongoDB-compatible test database and cover authentication, recruiter-only signup, Google intake secret and payload validation, private resume storage/download, duplicate applications, resume parsing, and interview validation/status transitions. Frontend tests cover signup fields, API auth-header handling, and visible API errors.
+Frontend tests cover signup fields, API authorization headers, and visible API errors.
 
-## Current limitations
+## Troubleshooting
 
-- Email notices and calendar invitations are not implemented.
-- Resume parsing is a deterministic text parser with a small skills vocabulary; it does not provide semantic extraction, OCR, or an AI fallback.
-- The frontend intake guide is administrator-facing; candidate applications enter through the configured Google Form integration.
-- Only the recruitment MVP is implemented. Employee, payroll, onboarding, performance, compliance, analytics, agent, and other modules in the broader technical documentation remain out of scope.
-#   A u t o m a t e d - H R - I n t e l l i g a n c e  
- 
+### MongoDB Connection Error
+
+- Verify that MongoDB is running.
+- Check `MONGODB_URI`.
+- Verify Atlas network access settings.
+- Verify database credentials and permissions.
+
+### Google Forms Integration Error
+
+- Verify that the backend integration secret is configured.
+- Verify that Apps Script and backend secrets match.
+- Check the HTTPS endpoint.
+- Verify trigger permissions.
+- Check Apps Script execution logs and backend logs.
+
+### Semantic Matching Pending
+
+- Verify `EMBEDDING_API_KEY`.
+- Verify `PINECONE_API_KEY`.
+- Check Pinecone index name, region, cloud, and dimensions.
+- Inspect backend logs.
+- Retry matching from the candidate details page.
+
+### Google Calendar Access Error
+
+- Verify the Google Calendar API is enabled.
+- Verify the service-account key file.
+- Verify calendar IDs.
+- Share the required calendars with the service-account email using read permissions.
+- Restart the backend.
+
+### SMTP Email Error
+
+- Verify SMTP host and port.
+- Verify username and password.
+- Check sender email permissions.
+- Verify TLS settings and outbound connectivity.
+- Check the email delivery status in HRMS.
+
+Do not blindly retry ambiguous SMTP failures marked `unknown`.
+
+### Meeting Link Error
+
+- Verify `MEETING_PROVIDER`.
+- Check Zoom OAuth credentials or webhook configuration.
+- Verify the webhook returns both `join_url` and `meeting_id`.
+- Inspect backend logs.
+
+## Current Limitations
+
+- Only the recruitment MVP is implemented.
+- Employee management, payroll, onboarding, performance, compliance, and analytics modules remain outside the current scope.
+- Resume parsing is deterministic and text-based; OCR and LLM-based resume parsing are not implemented.
+- Semantic matching requires both embeddings and Pinecone configuration.
+- Background resume processing uses FastAPI background tasks; a durable task queue is not included.
+- Google Calendar is optional and read-only for interviewer/HR availability.
+- Interview scheduling and notifications use email rather than Google Calendar events.
+- Actual email delivery requires valid SMTP configuration.
+- Automatic meeting-link generation requires a configured Zoom or webhook provider.
+- The AI recruitment assistant requires a configured LLM provider.
+
+## Documentation
+
+For additional implementation details, refer to:
+
+- [Technical Documentation](./TECHNICAL_DOCUMENTATION.md)
+- [Project Structure and Features](./PROJECT_STRUCTURE_AND_FEATURES.md)
+
+---
+
+**HRMS Automated Intelligence — Recruitment MVP**
+
