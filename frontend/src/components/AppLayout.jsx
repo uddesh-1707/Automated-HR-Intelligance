@@ -41,7 +41,11 @@ export default function AppLayout() {
           <NavLink to="/" end><span>◫</span> Overview</NavLink>
           <NavLink to="/recruitment"><span>♙</span> Recruitment</NavLink>
           <NavLink to="/interviews"><span>◷</span> Interviews</NavLink>
-
+          <NavLink to="/employees"><span>♟</span> People</NavLink>
+          <NavLink to="/attendance"><span>◴</span> Attendance</NavLink>
+          <NavLink to="/leave"><span>☂</span> Leave</NavLink>
+          <NavLink to="/documents"><span>▤</span> Documents</NavLink>
+          {user?.role === "admin" && <NavLink to="/payroll"><span>₹</span> Payroll</NavLink>}
         </nav>
         <div className="sidebar-bottom">
           <div className="privacy-note"><span>✦</span><div><b>Private by design</b><small>Candidate data is visible to your HR team only.</small></div></div>

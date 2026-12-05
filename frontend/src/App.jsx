@@ -10,6 +10,18 @@ import InterviewsPage from "./pages/InterviewsPage";
 import GoogleSetupPage from "./pages/GoogleSetupPage";
 import PublicApplyPage from "./pages/PublicApplyPage";
 import EvaluationPage from "./pages/EvaluationPage";
+import EmployeesPage from "./pages/EmployeesPage";
+import EmployeeDetailPage from "./pages/EmployeeDetailPage";
+import EmployeeLayout from "./components/EmployeeLayout";
+import MyProfilePage from "./pages/MyProfilePage";
+import MyAttendancePage from "./pages/MyAttendancePage";
+import AttendancePage from "./pages/AttendancePage";
+import EmployeeAttendancePage from "./pages/EmployeeAttendancePage";
+import MyLeavePage from "./pages/MyLeavePage";
+import LeavePage from "./pages/LeavePage";
+import PayrollPage from "./pages/PayrollPage";
+import MyPayslipsPage from "./pages/MyPayslipsPage";
+import DocumentsPage from "./pages/DocumentsPage";
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -25,13 +37,30 @@ export default function App() {
       <Route path="/signup" element={user ? <Navigate to="/" replace /> : <SignupPage />} />
       <Route path="/apply/:publicToken" element={<PublicApplyPage />} />
       <Route path="/evaluate/:token" element={<EvaluationPage />} />
-      <Route path="/" element={<Protected><AppLayout /></Protected>}>
-        <Route index element={<DashboardPage />} />
-        <Route path="recruitment" element={<CandidatesPage />} />
-        <Route path="recruitment/:applicationId" element={<CandidateDetailPage />} />
-        <Route path="interviews" element={<InterviewsPage />} />
-        <Route path="google-forms" element={<GoogleSetupPage />} />
-      </Route>
+      {user?.role === "employee" ? (
+        // Employees get self-service only; every HR path falls through to "*" and back to their profile.
+        <Route path="/" element={<Protected><EmployeeLayout /></Protected>}>
+          <Route index element={<MyProfilePage />} />
+          <Route path="attendance" element={<MyAttendancePage />} />
+          <Route path="leave" element={<MyLeavePage />} />
+          <Route path="payslips" element={<MyPayslipsPage />} />
+        </Route>
+      ) : (
+        <Route path="/" element={<Protected><AppLayout /></Protected>}>
+          <Route index element={<DashboardPage />} />
+          <Route path="recruitment" element={<CandidatesPage />} />
+          <Route path="recruitment/:applicationId" element={<CandidateDetailPage />} />
+          <Route path="interviews" element={<InterviewsPage />} />
+          <Route path="employees" element={<EmployeesPage />} />
+          <Route path="employees/:employeeId" element={<EmployeeDetailPage />} />
+          <Route path="attendance" element={<AttendancePage />} />
+          <Route path="attendance/:employeeId" element={<EmployeeAttendancePage />} />
+          <Route path="leave" element={<LeavePage />} />
+          <Route path="documents" element={<DocumentsPage />} />
+          {user?.role === "admin" && <Route path="payroll" element={<PayrollPage />} />}
+          <Route path="google-forms" element={<GoogleSetupPage />} />
+        </Route>
+      )}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

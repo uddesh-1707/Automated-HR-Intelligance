@@ -1,0 +1,195 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and humans) working in this repository. **Keep this file current:** when a feature, convention or known bug changes, update the matching section in the same change.
+
+## What this project is
+
+PeopleFlow / "HRMS Automated Intelligence" is a digital HRMS. It started as a recruitment MVP and is being extended into the full system described in `Digital_HRMS_Project_Proposal_Real_Time_Problems_and_Solutions.pdf`. The long-term design is **multi-agent**: a supervisor agent routes requests to specialist agents (recruitment, people, attendance and leave, payroll, and so on). Those agents call the **same service functions** the REST API uses. Every write an agent proposes must be approved by a person before it is applied.
+
+## Stack and layout
+
+- **Backend:** FastAPI + Pydantic v2 + PyMongo (synchronous) + MongoDB, in `backend/app`.
+  - `api/v1/*.py`: thin routers (auth, roles, HTTP status only).
+  - `services/*.py`: all business logic. Agents and scripts call these too.
+  - `schemas/*.py`: Pydantic request and response models.
+  - `models/__init__.py`: collection-name constants and `create_indexes()`.
+  - `security.py`: password hashing, JWT, and role helpers such as `can_view_compensation`.
+  - `api/deps.py`: `CurrentUser` (any signed-in user), `AdminUser`, `HRUser` (admin + recruiter), `EmployeeUser` (employee self-service).
+- **Frontend:** React 18 + Vite + React Router 6, plain CSS dark theme (`frontend/src/styles.css`), in `frontend/src`.
+  - `pages/`, `components/`
+  - `services/api.js`: `apiRequest(path, { method, body })`.
+  - `context/AuthContext.jsx`: `useAuth()`.
+  - `components/Toast.jsx`: `useToast()`.
+- **Database:** `peopleflow` on `mongodb://localhost:27017` (the MongoDB service runs locally). Configuration comes from the repo-root `.env`. **Never print or commit its secret values.**
+
+## Commands (Windows, Git Bash paths)
+
+```bash
+# Backend (from backend/)
+./.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider            # tests (mongomock, no real DB)
+./.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000          # API + docs at http://localhost:8000/docs
+# --reload does NOT reliably detect edits in this OneDrive folder: restart the server after backend changes.
+./.venv/Scripts/python.exe -m scripts.seed_employees                    # demo departments + 15 employees (idempotent)
+./.venv/Scripts/python.exe -m scripts.seed_attendance                   # national holidays + demo attendance since last month (idempotent)
+./.venv/Scripts/python.exe -m scripts.seed_payroll                      # demo payroll details (state, PAN, bank…) for sample employees (idempotent)
+
+# Frontend (from frontend/)
+npm run dev      # http://localhost:5173 (API default http://localhost:8000/api/v1)
+npm test         # vitest
+npm run build
+```
+
+If a port is already taken, a dev server from an earlier session is probably still running. Its file watcher may be stale, so stop it and start it again. Stopping `npm run dev` can leave its `vite.js` child process holding port 5173; stop that process too.
+
+**End-to-end smoke tests without touching real data:**
+1. Start a second backend on another port with `MONGODB_DATABASE=peopleflow_smoke` and `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` set as environment variables (they take priority over `.env`).
+2. Seed it with the scripts above (same `MONGODB_DATABASE`).
+3. Drive the API over HTTP.
+4. Stop that backend and drop `peopleflow_smoke`.
+
+Never create test accounts in the real `peopleflow` database.
+
+## Roles and accounts
+
+| Role | How it is created | Can access |
+|------|-------------------|------------|
+| `admin` | At startup, when `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) are both set in `.env` | Everything, including salaries |
+| `recruiter` | Signup with "I'm on the HR team" (`account_type: "hr"`, the API default) | All HR screens except salaries |
+| `employee` | Signup with "I'm an employee" (`account_type: "employee"`). **The email must match a current employee record** that has no account yet. The account is linked both ways (`users.employee_id` and `employees.user_id`). | Only `/api/v1/me/*`: their own profile and own salary (they can edit their phone number), their own attendance (check in, check out, monthly calendar) their own leave (balances, apply, cancel) and their own **finalized** payslips (view, PDF download). **Managers** (employees with direct reports) can also approve or reject their direct reports' leave through `/me/leave/team-requests`. |
+
+- When an employee is exited, their account gets `disabled: True`. Login then returns 403 and existing tokens return 401.
+- The frontend picks the layout by role in `App.jsx`: `EmployeeLayout` + `MyProfilePage` for employees, `AppLayout` for HR. HR paths redirect employees back to `/`.
+- **Every HR endpoint must use `HRUser` (or `AdminUser`), never bare `CurrentUser`.** Employees hold valid tokens too.
+
+## Conventions (follow these for every new module)
+
+1. **Layering:** routers call services. Services never import from `app.api`. Put shared role rules in `app/security.py`.
+2. **Declare static routes before `/{id}` routes** in a router.
+3. **PATCH is partial:** use `model_dump(exclude_unset=True)`. The frontend sends only the fields that changed.
+4. **Dates** are stored as ISO `YYYY-MM-DD` strings. Timestamps are UTC `datetime`.
+5. **Human-readable codes** (for example `EMP-0001`) come from the atomic `counters` collection (`find_one_and_update` with upsert).
+6. **No hard deletes for people data.** Use a status change instead, such as employee `exited`. Block deletes that would leave references dangling (return 409).
+7. **Auditing:**
+   - Write `audit_logs` entries for create, update, exit and delete.
+   - Write per-field change history (for example `employee_history`) for tracked records.
+8. **Access control:**
+   - HR endpoints use `HRUser`.
+   - Salary and compensation are **admin-only**. Hide them from responses and history for anyone else, and return 403 when anyone else tries to write them.
+9. **Lists:**
+   - Server-side pagination (`page`, `page_size` ≤ 100).
+   - Batched lookups, never one query per row.
+   - Wrap search input in `re.escape`.
+10. **Errors:**
+    - 404 when a record is missing.
+    - 409 for conflicts or a wrong state.
+    - 422 for rule violations.
+    - Messages must be readable by HR users.
+11. **Tests are required.** Each module gets a backend test file (`backend/tests/test_<module>.py`, using the `client`/`admin_headers` fixtures) plus at least one Vitest test for its main page.
+12. **Time zone:** the business runs on **IST (UTC+05:30, fixed, no daylight saving)**.
+    - Store instants in UTC.
+    - Decide "which day" in IST (`app.services.attendance.IST` / `today_ist()`).
+    - Return IST `HH:MM` strings for display.
+    - In the frontend, use `todayIst()` from `services/attendanceOptions.js`, never the browser's own date.
+    - Tests pin time by monkeypatching the service's `_now`.
+13. **UI:** reuse the existing classes (`page-heading`, `panel`, `metric-grid`, `list-panel`, `table-wrap`, `badge`, `form-grid`, `detail-grid`, `side-card`, `metadata`). Add new CSS at the end of `styles.css` under a `/* <Module> */` comment.
+
+## Feature status (proposal's 11 features)
+
+| # | Feature | Status | Where |
+|---|---------|--------|-------|
+| 1 | Employee management | **Done.** Directory, departments, profiles, managers, exit, change history, admin-only salary. | `api/v1/employees.py`, `services/employees.py`, `pages/Employees*.jsx` |
+| 2 | Recruitment and onboarding | Recruitment done (jobs, applications, interviews, evaluations, email drafts). Offers and onboarding **not started.** | `recruitment.py`, `interviews.py`, … |
+| 3 | Attendance | **Done.** Web check-in/check-out (no biometric devices). Late, half-day and absent rules (admin-editable, default 9:30 start, Monday–Friday). Holiday calendar. HR daily register and monthly summary. HR corrections with a reason (audited). LOP and paid days for payroll. | `api/v1/attendance.py`, `services/attendance.py`, `api/v1/self_service.py`, `pages/AttendancePage.jsx`, `pages/EmployeeAttendancePage.jsx`, `pages/MyAttendancePage.jsx`, `components/AttendanceCalendar.jsx` |
+| 4 | Leave management | **Done.** Indian default types (CL 12, SL 12, EL 15, ML 182 calendar days, LWP unlimited and unpaid), admin-editable. Pro-rated yearly balances and HR adjustments. Employee applies with a live day count; the manager or HR approves or rejects (rejecting needs a note); cancellation rules. Approved leave shows in attendance (`on_leave` / `half_day_leave`): paid leave is not LOP, unpaid leave is. | `api/v1/leave.py`, `services/leave.py`, `api/v1/self_service.py`, `pages/LeavePage.jsx`, `pages/MyLeavePage.jsx`, `components/LeaveTables.jsx` |
+| 5 | Payroll (PF, tax, payslip PDF) | **Done (admin-only).** Indian rules: salary structure from CTC, PF, ESI, professional tax by state, TDS (new and old regime). Monthly runs (draft → finalized) from attendance paid days, warnings to acknowledge, CSV export, payslip PDF. Employees see finalized payslips. See "Payroll rules" below. | `api/v1/payroll.py`, `services/payroll.py`, `services/payroll_rules.py`, `services/payslip_pdf.py`, `pages/PayrollPage.jsx`, `pages/MyPayslipsPage.jsx`, `components/PayrollProfilePanel.jsx` |
+| 6 | Performance | Not started | — |
+| 7 | Employee self-service | **Mostly done.** Employee signup and sign-in, own profile and salary, edit own phone, own attendance, own leave, team leave approvals for managers, and own payslips. Next: documents. | `api/v1/self_service.py`, `pages/MyProfilePage.jsx`, `components/EmployeeLayout.jsx` |
+| 8 | Document management | Not started | — |
+| 9 | HR dashboard and analytics | Partial (recruitment dashboard; `/employees/summary`) | `DashboardPage.jsx` |
+| 10 | AI resume screening | Done (parsing, semantic matching, shortlisting) | `services/resume_parser.py`, `semantic_matching.py` |
+| 11 | AI HR chatbot / multi-agent | Recruitment assistant only. Supervisor and other agents not started. | `services/recruitment_agent.py` |
+
+## Known open issues (fix when touching nearby code)
+
+- `api/v1/recruitment.py` around line 310: `process_application` is called twice.
+- `api/v1/interviews.py`: `DuplicateKeyError` is used but not imported.
+- Dashboard active count uses the `is_active` field inconsistently.
+- `delivery_failure_type` is missing from the email status projection.
+- The public apply endpoint is `async` but does blocking I/O. Make it `def`, or move the blocking work off the event loop.
+- HR (recruiter) signup is still open to anyone. Restrict it, or make it invite-only, before going live. Employee signup is already restricted to directory emails.
+- The JWT secret falls back to a random default, which logs everyone out on every restart. Require it in `.env`.
+- Recruiters can adjust leave balances and approve leave, and both affect pay. Consider making balance adjustments admin-only.
+- Nobody is notified about leave yet: no email when someone applies or gets a decision. SMTP is already available in `services/email_notifications.py`.
+- Leave carry-forward is done by hand: HR adds an adjustment at the start of the year. The "sandwich rule" (counting a weekend between two leave days) is not applied.
+- **Payroll tax rules are FY 2025-26 (Budget 2025).** Check them against the current Budget before finalizing FY 2026-27 months; they are editable only through `PATCH /payroll/settings` (the UI shows them read-only).
+- Payroll does not yet do: full and final settlement (leave encashment, gratuity, notice recovery), arrears, bonuses or reimbursements, Form 16, PF/ESI challan files, surcharge marginal relief, women's PT exemptions, or a bank transfer file.
+- The `/security-review` skill needs a git remote (`origin/HEAD`). It fails in this repository until one is added.
+
+## Attendance rules (reference)
+
+- **One record per employee per day** (`attendance` collection, unique on `employee_id` + `date`). The day's status is **worked out when it is read**, from the record and the current settings (`settings` collection, `_id: "attendance"`).
+- **Status from worked hours:**
+  - at least the full-day hours (default 8 h): **present**;
+  - at least the half-day hours (default 4 h): **half day**;
+  - less than that: **absent**.
+- **Late:** checking in after the start time plus the grace period, on a working day.
+- **Days without a complete record:**
+  - checked in but no check-out on a past day: **incomplete**, flagged for HR and not counted as LOP;
+  - no record at all on a past working day: **absent**.
+- **Loss of pay (LOP)** = absent days + 0.5 × half days. **Paid days** = days employed in the month − LOP. Future days count as paid until they happen.
+- **HR corrections:**
+  - `PUT /attendance/employees/{id}/days/{date}` with times and/or a status, and a reason.
+  - Future dates and dates outside employment are refused.
+  - Each correction is written to the `audit_logs` collection with before and after values.
+- **Holidays:** `holidays` collection, one per date. The seed adds Republic Day, Independence Day and Gandhi Jayanti. HR adds state and festival holidays.
+- **Approved leave** overrides the day:
+  - Full-day leave shows `on_leave`. LOP is 0 if the leave is paid and 1 if unpaid. Check-in is refused, and so are HR corrections: cancel the leave first.
+  - Half-day leave shows `half_day_leave`. The other half must still be worked (at least the half-day hours); if it isn't, that half costs 0.5 LOP.
+- **Leave snapshot:** each leave request stores `paid` and `covered` (each date and how much of it the leave covers) **when it is applied for**. Attendance uses that snapshot, so later edits to the leave type or the holiday calendar never change leave that already exists.
+- **Not supported yet:** night shifts that run past midnight, alternate Saturdays, and employees requesting corrections themselves.
+
+## Payroll rules (reference)
+
+- **Who:** every payroll endpoint is `AdminUser` (salary is admin-only). Employees use `/me/payslips` (finalized only, their own). Recruiters get 403.
+- **Settings** (`settings` collection, `_id: "payroll"`): company name and address (printed on payslips), Basic 50% of monthly CTC (Labour Codes: wages ≥ 50%), HRA 40% of Basic, PF 12% on Basic up to the ₹15,000 ceiling, ESI 0.75% / 3.25% when monthly gross ≤ ₹21,000, professional-tax slabs per state (MH, KA, TS, WB, GJ; DL, HR, UP, RJ have none), and the two income-tax regimes. A PT state that employees still use can't be removed (422).
+- **Structure:** monthly CTC = annual ÷ 12; employer PF and employer ESI come out of CTC; gross = Basic + HRA + special allowance (the balance).
+- **Per-employee payroll profile** (`employees.payroll`): tax regime, PT state, PF applies, PAN, UAN, bank account, IFSC, old-regime deductions, and an **opening balance** (gross and TDS paid outside this system in a financial year). Changes go to `employee_history` as field `payroll` (admin-only, PAN/UAN/bank masked to the last 4); the audit log stores field names only.
+- **A month:** every component is pro-rated by `paid_days ÷ calendar days` from attendance. ESI rounds up. PT has a February amount for MH and KA.
+- **TDS:** project the financial year (April–March) = finalized payslips so far + opening balance (or, if there is none, earlier months *assumed* paid in full with no TDS, with a warning) + this month + full months left. Tax the projection, subtract TDS already deducted, divide by the months left. If the person has an exit date this year, nothing is projected past it and the exit month collects the rest.
+- **Runs** (`payroll_runs`, unique month; `payslips` unique on run + employee):
+  - Created as a **draft** for the current or a past month. Can be recalculated or deleted. Payslip ids stay stable across recalculations.
+  - **Finalize** only after the month has ended, in month order within a financial year, with warnings acknowledged. Finalize **recalculates first**: if anything changed, it saves the new figures and returns 409 so the admin reviews them. Finalizing also recalculates later drafts of the year.
+  - A month can't be created once a later month of the same financial year is finalized (use the opening balance).
+  - Recalculate, delete and finalize **claim** the run atomically (`busy_since`, expires after 5 minutes), so they can't interleave.
+  - Skipped (listed on the run): no salary, or salary not in INR.
+- **Outputs:** payslip PDF (PyMuPDF HTML, values escaped; bank account masked), CSV export (formula-injection safe; audited because it contains bank details).
+
+## Changelog
+
+- **2026-12-04:** Added Payroll (feature 5):
+  - backend module (rules as pure functions, runs, payslips, PDF, CSV), 29 API and rule tests including 7 regression tests from the code review;
+  - pages: HR Payroll (runs, run detail with finalize and downloads, settings), a payroll-details panel on the employee page, and employee "My payslips"; 2 UI tests;
+  - `seed_payroll` script.
+  - Checked with the `code-review` skill: 6 important findings and 4 nits, all fixed (finalize could lock stale figures; recalculate, finalize and delete could interleave; a missing PT rule silently deducted 0; clearing a settings field saved 0; exit-month TDS; months could be finalized out of order; plus PDF labels, batched lookups, pagination and profile history).
+  - Checked with the VS Code diagnostics MCP (clean) and an end-to-end HTTP smoke test (20/20) against a throwaway database.
+  - Tests: backend 137, frontend 24.
+
+- **2026-12-04:** Added Leave management (feature 4):
+  - backend module, 17 API tests (including regression tests for the code review), 2 UI tests;
+  - pages: an employee leave page with team approvals, and an HR page with requests, balances and types;
+  - approved leave now flows into attendance and LOP.
+  - Checked with the `code-review` skill: 8 findings, all fixed. One was a race that could over-book a balance; another was a leave-type edit changing past leave.
+  - Checked with the VS Code diagnostics MCP (clean) and an end-to-end HTTP smoke test against a throwaway database.
+  - Tests: backend 108, frontend 22.
+- **2026-12-04:** Added Attendance (feature 3):
+  - backend module, 11 API tests, 2 UI tests;
+  - pages for the employee view, the HR register and summary, and the HR calendar with corrections;
+  - `seed_attendance` script.
+  - Tests: backend 91, frontend 20.
+- **2026-12-04:** Added employee accounts:
+  - signup chooses Employee or HR; employee signup is checked against the directory;
+  - self-service profile at `/me/profile`;
+  - exiting an employee deactivates their login.
+  - **Security fix:** recruitment and interview APIs now require an HR role (they used to accept any signed-in user).
+  - Tests: backend 80, frontend 18.
+- **2026-12-04:** Added Employee management: backend module, 9 API tests, React pages, 2 UI tests, and the seed script. Created this file.

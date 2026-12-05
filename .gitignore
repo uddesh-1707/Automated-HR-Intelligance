@@ -6,6 +6,7 @@ backend/__pycache__/
 backend/.pytest_cache/
 backend/hrms.db
 backend/private_uploads/
+backend/private_documents/
 frontend/.env.local
 frontend/node_modules/
 frontend/dist/

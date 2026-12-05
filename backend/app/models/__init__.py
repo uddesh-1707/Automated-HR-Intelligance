@@ -15,6 +15,21 @@ EMAIL_LOGS = "email_logs"
 INTERVIEW_PLANS = "interview_plans"
 PROGRESSION_OVERRIDES = "progression_overrides"
 EVALUATION_TOKENS = "evaluation_tokens"
+EMPLOYEES = "employees"
+DEPARTMENTS = "departments"
+EMPLOYEE_HISTORY = "employee_history"
+COUNTERS = "counters"
+ATTENDANCE = "attendance"
+HOLIDAYS = "holidays"
+SETTINGS = "settings"
+LEAVE_TYPES = "leave_types"
+LEAVE_REQUESTS = "leave_requests"
+LEAVE_ADJUSTMENTS = "leave_adjustments"
+PAYROLL_RUNS = "payroll_runs"
+PAYSLIPS = "payslips"
+EMPLOYEE_DOCUMENTS = "employee_documents"
+POLICIES = "policies"
+POLICY_ACKNOWLEDGEMENTS = "policy_acknowledgements"
 
 
 def new_id() -> str:
@@ -60,3 +75,28 @@ def create_indexes(db: Database) -> None:
     db[EMAIL_LOGS].create_index("retry_of", unique=True, sparse=True)
     db[EMAIL_LOGS].create_index([("application_id", 1), ("delivery_status", 1)])
     db[EMAIL_LOGS].create_index([("application_id", 1), ("created_at", -1)])
+    db[EMPLOYEES].create_index("email", unique=True)
+    db[EMPLOYEES].create_index("employee_code", unique=True)
+    db[EMPLOYEES].create_index([("status", 1), ("department_id", 1)])
+    db[EMPLOYEES].create_index("manager_id")
+    db[EMPLOYEES].create_index("full_name")
+    db[EMPLOYEES].create_index("user_id", unique=True, sparse=True)  # one login per employee
+    db[ATTENDANCE].create_index([("employee_id", 1), ("date", 1)], unique=True)  # one record per person per day
+    db[ATTENDANCE].create_index("date")
+    db[HOLIDAYS].create_index("date", unique=True)
+    db[LEAVE_TYPES].create_index("code", unique=True)
+    db[LEAVE_REQUESTS].create_index([("employee_id", 1), ("start_date", 1)])
+    db[LEAVE_REQUESTS].create_index([("status", 1), ("start_date", 1)])
+    db[LEAVE_ADJUSTMENTS].create_index([("employee_id", 1), ("year", 1)])
+    db[PAYROLL_RUNS].create_index("month", unique=True)  # one payroll run per month
+    db[PAYSLIPS].create_index([("run_id", 1), ("employee_id", 1)], unique=True)
+    db[PAYSLIPS].create_index([("employee_id", 1), ("month", 1)])
+    db[EMPLOYEE_DOCUMENTS].create_index([("group_id", 1), ("version", 1)], unique=True)  # one version number per document
+    db[EMPLOYEE_DOCUMENTS].create_index([("employee_id", 1), ("uploaded_at", -1)])
+    db[EMPLOYEE_DOCUMENTS].create_index([("status", 1), ("uploaded_at", 1)])
+    db[EMPLOYEE_DOCUMENTS].create_index("expires_on", sparse=True)
+    db[POLICIES].create_index([("status", 1), ("published_at", -1)])
+    db[POLICY_ACKNOWLEDGEMENTS].create_index([("policy_id", 1), ("employee_id", 1)], unique=True)  # acknowledge once
+    db[POLICY_ACKNOWLEDGEMENTS].create_index("employee_id")
+    db[DEPARTMENTS].create_index("name_normalized", unique=True)
+    db[EMPLOYEE_HISTORY].create_index([("employee_id", 1), ("created_at", -1)])

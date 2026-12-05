@@ -16,12 +16,15 @@ class LoginRequest(BaseModel):
 class SignupRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
+    # "employee" accounts must match a current record in the employee directory.
+    account_type: Literal["hr", "employee"] = "hr"
 
 
 class UserRead(BaseModel):
     id: str
     email: EmailStr
     role: str
+    employee_id: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

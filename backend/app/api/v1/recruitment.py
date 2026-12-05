@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from app.api.deps import CurrentUser
+from app.api.deps import HRUser
 from app.core.config import settings
 from app.core.database import MongoDatabase
 from app.models import (
@@ -316,7 +316,7 @@ def create_application(
 @router.get("/jobs", response_model=list[JobRead])
 def list_jobs(
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
     status_filter: str | None = Query(default=None, alias="status", pattern="^(draft|published|closed|archived)$"),
 ) -> list[dict]:
     query = {"status": status_filter} if status_filter else {}
@@ -324,7 +324,7 @@ def list_jobs(
 
 
 @router.post("/jobs", response_model=JobRead, status_code=status.HTTP_201_CREATED)
-def create_job(data: JobCreate, db: MongoDatabase, user: CurrentUser) -> dict:
+def create_job(data: JobCreate, db: MongoDatabase, user: HRUser) -> dict:
     title = data.title.strip()
     job = {
         "_id": new_id(),
@@ -360,7 +360,7 @@ def _validate_job_publish(job: dict) -> None:
 
 
 @router.get("/jobs/{job_id}", response_model=JobRead)
-def get_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -368,7 +368,7 @@ def get_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
 
 
 @router.patch("/jobs/{job_id}", response_model=JobRead)
-def update_job(job_id: str, data: JobCreate, db: MongoDatabase, user: CurrentUser) -> dict:
+def update_job(job_id: str, data: JobCreate, db: MongoDatabase, user: HRUser) -> dict:
     existing = db[JOBS].find_one({"_id": job_id})
     if existing is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -392,7 +392,7 @@ def update_job(job_id: str, data: JobCreate, db: MongoDatabase, user: CurrentUse
 
 
 @router.post("/jobs/{job_id}/publish", response_model=JobRead)
-def publish_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def publish_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -411,7 +411,7 @@ def publish_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
 
 
 @router.post("/jobs/{job_id}/close", response_model=JobRead)
-def close_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def close_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     result = db[JOBS].update_one(
         {"_id": job_id, "status": {"$in": ["draft", "published"]}},
         {"$set": {"status": "closed", "updated_at": datetime.now(timezone.utc)}},
@@ -424,7 +424,7 @@ def close_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
 
 
 @router.post("/jobs/{job_id}/archive", response_model=JobRead)
-def archive_job(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def archive_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     result = db[JOBS].update_one(
         {"_id": job_id, "status": {"$in": ["closed", "draft"]}},
         {"$set": {"status": "archived", "updated_at": datetime.now(timezone.utc)}},
@@ -456,7 +456,7 @@ def _shortlist_rows(db: MongoDatabase, job_id: str) -> list[dict]:
 
 
 @router.get("/jobs/{job_id}/shortlist")
-def get_shortlist(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_shortlist(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -510,7 +510,7 @@ def run_shortlisting(db: MongoDatabase, job: dict, user: dict, limit: int | None
 
 
 @router.post("/jobs/{job_id}/shortlist")
-def run_shortlist(job_id: str, data: ShortlistRequest, db: MongoDatabase, user: CurrentUser) -> dict:
+def run_shortlist(job_id: str, data: ShortlistRequest, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -557,7 +557,7 @@ def _delete_application_data(db: MongoDatabase, application: dict) -> None:
 def delete_job(
     job_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
     delete_applications: bool = Query(default=False),
 ) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
@@ -739,7 +739,7 @@ async def submit_public_application(
 @router.get("/applications", response_model=list[ApplicationRead])
 def list_applications(
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
     search: str | None = Query(default=None, max_length=200),
     stage: str | None = Query(default=None, pattern="^(needs_review|screening|interview|offer|hired|rejected)$"),
     minimum_score: float | None = Query(default=None, ge=0, le=100),
@@ -779,7 +779,7 @@ def list_applications(
 
 
 @router.get("/dashboard/summary")
-def dashboard_summary(db: MongoDatabase, user: CurrentUser) -> dict:
+def dashboard_summary(db: MongoDatabase, user: HRUser) -> dict:
     stages = list(db[APPLICATIONS].aggregate([{"$group": {"_id": "$stage", "count": {"$sum": 1}}}]))
     counts = {stage["_id"]: stage["count"] for stage in stages}
     return {
@@ -791,7 +791,7 @@ def dashboard_summary(db: MongoDatabase, user: CurrentUser) -> dict:
 
 
 @router.get("/applications/{application_id}", response_model=ApplicationRead)
-def get_application(application_id: str, db: MongoDatabase, user: CurrentUser) -> ApplicationRead:
+def get_application(application_id: str, db: MongoDatabase, user: HRUser) -> ApplicationRead:
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found.")
@@ -802,7 +802,7 @@ def get_application(application_id: str, db: MongoDatabase, user: CurrentUser) -
 def list_job_applications(
     job_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
     stage: str | None = Query(default=None, pattern="^(needs_review|screening|interview|offer|hired|rejected)$"),
     minimum_score: float | None = Query(default=None, ge=0, le=100),
     skill: str | None = Query(default=None, max_length=100),
@@ -829,7 +829,7 @@ def list_job_applications(
 
 
 @router.get("/applications/{application_id}/match-details", response_model=ApplicationRead)
-def get_match_details(application_id: str, db: MongoDatabase, user: CurrentUser) -> ApplicationRead:
+def get_match_details(application_id: str, db: MongoDatabase, user: HRUser) -> ApplicationRead:
     return get_application(application_id, db, user)
 
 
@@ -838,7 +838,7 @@ def rerun_matching(
     application_id: str,
     background_tasks: BackgroundTasks,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
@@ -866,7 +866,7 @@ def rerun_matching(
 
 
 @router.get("/jobs/{job_id}/matching-status")
-def get_matching_status(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_matching_status(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     if db[JOBS].find_one({"_id": job_id}, {"_id": 1}) is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     summary = list(db[APPLICATIONS].aggregate([
@@ -877,7 +877,7 @@ def get_matching_status(job_id: str, db: MongoDatabase, user: CurrentUser) -> di
 
 
 @router.post("/assistant")
-def recruitment_assistant(data: AssistantRequest, db: MongoDatabase, user: CurrentUser) -> dict:
+def recruitment_assistant(data: AssistantRequest, db: MongoDatabase, user: HRUser) -> dict:
     try:
         result = run_recruitment_agent(
             message=data.message.strip(),
@@ -902,7 +902,7 @@ def semantic_search(
     job_id: str,
     data: SemanticSearchRequest,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> list[SemanticSearchResult]:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
@@ -944,7 +944,7 @@ def create_email_draft(
     application_id: str,
     data: EmailDraftRequest,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
@@ -1056,7 +1056,7 @@ def create_email_draft(
 def list_application_email_drafts(
     application_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> list[dict]:
     if db[APPLICATIONS].find_one({"_id": application_id}, {"_id": 1}) is None:
         raise HTTPException(status_code=404, detail="Application not found.")
@@ -1070,7 +1070,7 @@ def list_application_email_drafts(
 
 
 @router.get("/email-drafts/{draft_id}")
-def get_email_draft(draft_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_email_draft(draft_id: str, db: MongoDatabase, user: HRUser) -> dict:
     draft = db["email_logs"].find_one({"_id": draft_id, "approval_status": {"$ne": "deleted"}})
     if draft is None:
         raise HTTPException(status_code=404, detail="Email draft not found.")
@@ -1078,7 +1078,7 @@ def get_email_draft(draft_id: str, db: MongoDatabase, user: CurrentUser) -> dict
 
 
 @router.get("/email-drafts/{draft_id}/status")
-def get_email_status(draft_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_email_status(draft_id: str, db: MongoDatabase, user: HRUser) -> dict:
     draft = db["email_logs"].find_one(
         {"_id": draft_id},
         {"approval_status": 1, "delivery_status": 1, "sent_at": 1, "error_message": 1},
@@ -1100,7 +1100,7 @@ def update_email_draft(
     draft_id: str,
     data: EmailDraftUpdate,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     draft = db["email_logs"].find_one_and_update(
         {
@@ -1132,7 +1132,7 @@ def update_email_draft(
 
 
 @router.delete("/email-drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_email_draft(draft_id: str, db: MongoDatabase, user: CurrentUser) -> None:
+def delete_email_draft(draft_id: str, db: MongoDatabase, user: HRUser) -> None:
     draft = db["email_logs"].find_one_and_update(
         {
             "_id": draft_id,
@@ -1163,7 +1163,7 @@ def delete_email_draft(draft_id: str, db: MongoDatabase, user: CurrentUser) -> N
 
 
 @router.post("/email-drafts/{draft_id}/retry", status_code=status.HTTP_201_CREATED)
-def prepare_safe_email_retry(draft_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def prepare_safe_email_retry(draft_id: str, db: MongoDatabase, user: HRUser) -> dict:
     original = db["email_logs"].find_one({"_id": draft_id})
     if original is None:
         raise HTTPException(status_code=404, detail="Email record not found.")
@@ -1218,7 +1218,7 @@ def prepare_safe_email_retry(draft_id: str, db: MongoDatabase, user: CurrentUser
 
 
 @router.post("/email-drafts/{draft_id}/approve-and-send")
-def approve_and_send_email(draft_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def approve_and_send_email(draft_id: str, db: MongoDatabase, user: HRUser) -> dict:
     draft = db["email_logs"].find_one_and_update(
         {
             "_id": draft_id,
@@ -1322,7 +1322,7 @@ def update_application(
     application_id: str,
     data: ApplicationReview,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> ApplicationRead:
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
@@ -1365,7 +1365,7 @@ def update_application(
 
 
 @router.get("/applications/{application_id}/resume")
-def download_resume(application_id: str, db: MongoDatabase, user: CurrentUser) -> FileResponse:
+def download_resume(application_id: str, db: MongoDatabase, user: HRUser) -> FileResponse:
     application = db[APPLICATIONS].find_one({"_id": application_id}, {"resume_path": 1, "resume_filename": 1, "resume_content_type": 1})
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found.")

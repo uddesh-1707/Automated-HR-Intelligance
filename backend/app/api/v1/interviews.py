@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, HTTPException, Query, status
 from pymongo.database import Database
 
-from app.api.deps import CurrentUser
+from app.api.deps import HRUser
 from app.core.config import settings
 from app.core.database import MongoDatabase
 from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEWS, JOBS, PROGRESSION_OVERRIDES, new_id
@@ -121,7 +121,7 @@ def validate_interview(data: InterviewWrite) -> None:
 @router.get("", response_model=list[InterviewRead])
 def list_interviews(
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
     upcoming_only: bool = Query(default=False),
 ) -> list[InterviewRead]:
     expire_overdue_meetings(db)
@@ -135,7 +135,7 @@ def list_interviews(
 def list_application_interviews(
     application_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> list[InterviewRead]:
     if db[APPLICATIONS].find_one({"_id": application_id}, {"_id": 1}) is None:
         raise HTTPException(status_code=404, detail="Candidate application not found.")
@@ -146,7 +146,7 @@ def list_application_interviews(
 
 
 @router.post("", response_model=InterviewRead, status_code=status.HTTP_201_CREATED)
-def create_interview(data: InterviewWrite, db: MongoDatabase, user: CurrentUser) -> InterviewRead:
+def create_interview(data: InterviewWrite, db: MongoDatabase, user: HRUser) -> InterviewRead:
     validate_interview(data)
     if db[APPLICATIONS].find_one({"_id": data.application_id}, {"_id": 1}) is None:
         raise HTTPException(status_code=404, detail="Candidate application not found.")
@@ -234,7 +234,7 @@ def update_interview(
     interview_id: str,
     data: InterviewWrite,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> InterviewRead:
     validate_interview(data)
     existing = db[INTERVIEWS].find_one({"_id": interview_id})
@@ -345,7 +345,7 @@ def record_interview_outcome(
     interview_id: str,
     data: InterviewOutcomeUpdate,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> InterviewRead:
     interview = db[INTERVIEWS].find_one({"_id": interview_id})
     if interview is None:

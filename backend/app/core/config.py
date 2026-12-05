@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     jwt_expiration_minutes: int = Field(default=60, ge=5, le=1440)
     resume_storage_dir: Path = Path("./private_uploads")
     max_resume_size_bytes: int = Field(default=5 * 1024 * 1024, ge=1, le=10 * 1024 * 1024)
+    document_storage_dir: Path = Path("./private_documents")  # employee documents and policies; never served directly
+    max_document_size_bytes: int = Field(default=10 * 1024 * 1024, ge=1, le=25 * 1024 * 1024)
     google_forms_integration_secret: str | None = None
     bootstrap_admin_email: str | None = None
     bootstrap_admin_password: str | None = Field(default=None, min_length=12, max_length=128)

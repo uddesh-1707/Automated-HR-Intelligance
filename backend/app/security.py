@@ -23,3 +23,13 @@ def create_access_token(user_id: str, role: str) -> str:
 
 def decode_access_token(token: str) -> dict:
     return jwt.decode(token, settings.jwt_secret_key, algorithms=["HS256"])
+
+
+def can_view_sensitive_documents(user: dict) -> bool:
+    """Identity and bank documents (Aadhaar, PAN, passport, cheque) are admin-only on the HR side, like salary."""
+    return user.get("role") == "admin"
+
+
+def can_view_compensation(user: dict) -> bool:
+    """Salary data is restricted to administrators."""
+    return user.get("role") == "admin"

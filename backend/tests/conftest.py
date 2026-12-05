@@ -33,6 +33,7 @@ def client(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
         },
     ])
     monkeypatch.setattr(settings, "resume_storage_dir", tmp_path / "private")
+    monkeypatch.setattr(settings, "document_storage_dir", tmp_path / "documents")
     monkeypatch.setattr(settings, "google_forms_integration_secret", "test-integration-secret")
     monkeypatch.setattr(settings, "embedding_api_key", None)
     monkeypatch.setattr(settings, "pinecone_api_key", None)

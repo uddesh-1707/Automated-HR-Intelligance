@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from app.api.deps import CurrentUser
+from app.api.deps import HRUser
 from app.core.config import settings
 from app.core.database import MongoDatabase
 from app.models import (
@@ -894,7 +894,7 @@ def save_job_rounds(
     job_id: str,
     data: InterviewRoundsWrite,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
@@ -917,7 +917,7 @@ def save_job_rounds(
 
 
 @router.get("/jobs/{job_id}/rounds")
-def get_job_rounds(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_job_rounds(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id}, {"interview_rounds": 1})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -925,7 +925,7 @@ def get_job_rounds(job_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
 
 
 @router.get("/calendar-status")
-def calendar_status(db: MongoDatabase, user: CurrentUser, job_id: str | None = None) -> dict:
+def calendar_status(db: MongoDatabase, user: HRUser, job_id: str | None = None) -> dict:
     """Check the Google Calendar connection and every calendar the scheduler needs, with fix instructions."""
     try:
         calendar = GoogleCalendar()
@@ -972,7 +972,7 @@ def authorize_progression_override(
     application_id: str,
     data: ProgressionOverrideRequest,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
@@ -1026,7 +1026,7 @@ def authorize_progression_override(
 def list_progression_overrides(
     application_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> list[dict]:
     if db[APPLICATIONS].find_one({"_id": application_id}, {"_id": 1}) is None:
         raise HTTPException(status_code=404, detail="Candidate application not found.")
@@ -1049,7 +1049,7 @@ def revoke_progression_override(
     application_id: str,
     round_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     override = db[PROGRESSION_OVERRIDES].find_one_and_update(
         {"application_id": application_id, "round_id": round_id, "active": True},
@@ -1074,7 +1074,7 @@ def revoke_progression_override(
 def create_scheduling_plan(
     data: InterviewSchedulePlanRequest,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     if not any(term in data.instruction.casefold() for term in ("schedule", "reschedule", "book")):
         raise HTTPException(status_code=422, detail="Give an explicit instruction to schedule or reschedule interviews.")
@@ -1085,7 +1085,7 @@ def create_scheduling_plan(
 def interview_assistant(
     data: InterviewSchedulePlanRequest,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     prompt = data.instruction.casefold()
     job, matches = _resolve_job_candidates(db, data.instruction, data.job_id)
@@ -1129,7 +1129,7 @@ def list_round_outcomes(
     round_id: str,
     job_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
     outcome: str = Query(default="pending_evaluation", pattern="^(pending_evaluation|passed|failed|on_hold)$"),
 ) -> list[dict]:
     job = db[JOBS].find_one({"_id": job_id})
@@ -1161,7 +1161,7 @@ def list_round_outcomes(
 def confirm_scheduling_plan(
     plan_id: str,
     db: MongoDatabase,
-    user: CurrentUser,
+    user: HRUser,
 ) -> dict:
     plan = db[INTERVIEW_PLANS].find_one_and_update(
         {"_id": plan_id, "status": "awaiting_confirmation"},
@@ -1396,7 +1396,7 @@ def confirm_scheduling_plan(
 
 
 @router.get("/scheduling-plans/{plan_id}")
-def get_scheduling_plan(plan_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def get_scheduling_plan(plan_id: str, db: MongoDatabase, user: HRUser) -> dict:
     plan = db[INTERVIEW_PLANS].find_one({"_id": plan_id})
     if plan is None:
         raise HTTPException(status_code=404, detail="Scheduling plan not found.")
@@ -1419,7 +1419,7 @@ def get_scheduling_plan(plan_id: str, db: MongoDatabase, user: CurrentUser) -> d
 
 
 @router.post("/scheduling-plans/{plan_id}/resend-notifications")
-def resend_plan_notifications(plan_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
+def resend_plan_notifications(plan_id: str, db: MongoDatabase, user: HRUser) -> dict:
     """Retry emails that were not sent. Already-sent emails are never sent again (idempotency keys)."""
     plan = db[INTERVIEW_PLANS].find_one({"_id": plan_id})
     if plan is None:

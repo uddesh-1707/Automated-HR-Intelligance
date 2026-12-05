@@ -1,13 +1,27 @@
 from fastapi import APIRouter
 
+from app.api.v1.attendance import router as attendance_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.documents import policies_router
+from app.api.v1.documents import router as documents_router
+from app.api.v1.employees import router as employees_router
 from app.api.v1.evaluations import router as evaluations_router
 from app.api.v1.interviews import router as interviews_router
 from app.api.v1.interview_workflow import router as interview_workflow_router
+from app.api.v1.leave import router as leave_router
+from app.api.v1.payroll import router as payroll_router
 from app.api.v1.recruitment import router as recruitment_router
+from app.api.v1.self_service import router as self_service_router
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth_router, prefix="/auth", tags=["auth"])
+api_router.include_router(self_service_router, prefix="/me", tags=["employee self-service"])
+api_router.include_router(attendance_router, prefix="/attendance", tags=["attendance"])
+api_router.include_router(leave_router, prefix="/leave", tags=["leave"])
+api_router.include_router(payroll_router, prefix="/payroll", tags=["payroll"])
+api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
+api_router.include_router(policies_router, prefix="/policies", tags=["policies"])
+api_router.include_router(employees_router, prefix="/employees", tags=["employees"])
 api_router.include_router(recruitment_router, prefix="/recruitment", tags=["recruitment"])
 api_router.include_router(evaluations_router, prefix="/evaluations", tags=["interviewer evaluation (token access)"])
 api_router.include_router(interviews_router, prefix="/interviews", tags=["interviews"])
