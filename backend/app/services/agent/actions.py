@@ -115,7 +115,9 @@ def confirm(db: Database, user: dict, action_id: str) -> dict:
 
     def finish(status: str, **fields) -> dict:
         update = {"status": status, "finished_at": _now(), **fields}
-        db[AGENT_ACTIONS].update_one({"_id": action_id, "status": "executing"}, {"$set": update})
+        if db[AGENT_ACTIONS].update_one({"_id": action_id, "status": "executing"}, {"$set": update}).modified_count == 0:
+            # The sweep gave up on it meanwhile: report what is stored, not what we hoped.
+            return serialize(db[AGENT_ACTIONS].find_one({"_id": action_id}) or {**claimed, **update})
         return serialize({**claimed, **update})
 
     # The person's current account, not what it was when the proposal was made.

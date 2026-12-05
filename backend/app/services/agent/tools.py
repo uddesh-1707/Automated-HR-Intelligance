@@ -177,6 +177,9 @@ def summarize_apply_leave(db: Database, user: dict, args: ApplyLeaveArgs) -> str
     if quote.days == 0:
         raise HTTPException(status_code=422, detail="Those dates are all weekly offs or holidays, so no leave is needed.")
     balance = next((b for b in leave_service.my_balances(db, user, args.start_date.year) if b.leave_type.id == leave_type["id"]), None)
+    if balance is not None and balance.available is not None and quote.days > balance.available:
+        raise HTTPException(status_code=422, detail=f"That needs {quote.days:g} day(s) but you have {balance.available:g} "
+                                                    f"{leave_type['code']} available.")
     after = "" if balance is None or balance.available is None else f" You'll have {balance.available - quote.days:g} left."
     return (f"Apply for {leave_type['name']} on {_dates(args.start_date, args.end_date, args.half_day)}: "
             f"{quote.days:g} working day{'s' if quote.days != 1 else ''}.{after} Reason: {args.reason}")

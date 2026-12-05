@@ -924,7 +924,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* Agent chat (HR assistant) */
 .agent-chat { display: flex; flex-direction: column; gap: 12px; }
 .agent-chat:not(.assistant-floating-panel) { max-width: 860px; min-height: 520px; }
-.agent-chat-tools { display: flex; align-items: center; gap: 8px; }
+.agent-chat-tools { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .agent-messages { flex: 1; min-height: 180px; max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .assistant-floating-panel .agent-messages { max-height: none; }
 .agent-message { display: flex; flex-direction: column; gap: 8px; }

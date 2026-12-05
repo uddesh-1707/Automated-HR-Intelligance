@@ -33,13 +33,25 @@ LLM_HIDDEN_KEYS = frozenset({"reason", "note", "body"})
 
 DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("recruitment", re.compile(r"\b(candidates?|resumes?|cv|applicants?|job (opening|post)|openings?|interviews?|shortlist|hiring)\b", re.I)),
-    ("attendance", re.compile(r"\b(attendance|check[\s-]?in|check[\s-]?out|clock(ed)? ?(in|out)|late|present|absent|lop|working hours)\b", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holiday|time off|vacation|balance|cl|sl|el|casual|sick|earned|day off|wfh)\b", re.I)),
+    ("attendance", re.compile(r"\b(attendance|check(?:\s+me)?[\s-]?in|check(?:\s+me)?[\s-]?out|clock(ed)? ?(in|out)|late|present|absent|lop|working hours)\b", re.I)),
     ("payroll", re.compile(r"\b(pay ?slips?|salary|pay|tds|net pay|ctc|deductions?|pf)\b", re.I)),
     ("documents", re.compile(r"\b(documents?|docs?|expir\w*|passport|certificates?|policy|policies)\b", re.I)),
     ("notifications", re.compile(r"\b(notifications?|alerts?|unread|inbox)\b", re.I)),
     ("people", re.compile(r"\b(employees?|people|staff|directory|headcount|who is|find|search|look ?up|department)\b", re.I)),
 ]
+REASON_SPLIT = re.compile(r"\b(?:because(?:\s+of)?\b|due\s+to\b|(?:reason|note)\s*:|as\b)\s*", re.I)
+
+
+def split_reason(message: str) -> tuple[str, str | None]:
+    """'Apply CL on 12 Dec because of a wedding on 20 Dec' -> ('Apply CL on 12 Dec ', 'a wedding on 20 Dec')."""
+    parts = REASON_SPLIT.split(message, maxsplit=1)
+    if len(parts) == 1:
+        return message, None
+    reason = parts[1].strip(" :.-")
+    return parts[0], reason or None
+
+
 GREETING = re.compile(r"^\s*(hi|hello|hey|good (morning|afternoon|evening)|help|what can you do)\b[\s!?.]*$", re.I)
 
 SYSTEM_PROMPT = """You are the PeopleFlow HR assistant for an Indian company (time zone IST).
@@ -59,8 +71,9 @@ def _now() -> datetime:
 
 
 def route(message: str, user: dict, previous: str | None = None) -> str:
+    head, _ = split_reason(message)  # words in a reason ("because he was late") don't decide the topic
     for domain, pattern in DOMAIN_PATTERNS:
-        if pattern.search(message):
+        if pattern.search(head):
             return domain
     return previous or "general"
 
@@ -103,7 +116,7 @@ def _parse_date(token: str, today: date) -> date | None:
         try:
             candidate = date(year, month, int(day_text))
         except ValueError:
-            return None
+            continue
         if candidate >= today - timedelta(days=60):  # "5 Jan" in December means next January
             return candidate
     return None
@@ -216,11 +229,11 @@ def _rules_leave(turn: Turn, message: str) -> str:
     user, db = turn.user, turn.db
     is_hr = user.get("role") in HR_ROLES
     request_id = REQUEST_ID.search(message)
-    decision = re.search(r"\b(approve|reject|decline)\b", text)
+    head = split_reason(message)[0].lower()
+    decision = re.search(r"\b(approve|reject|decline)\b", head)
     if decision and request_id:
-        note = re.split(r"\b(?:because|reason[:\s]|note[:\s]|as)\b", message, maxsplit=1, flags=re.I)
         args = {"request_id": request_id.group(1), "decision": "approve" if decision.group(1) == "approve" else "reject",
-                "note": note[1].strip(" :.") if len(note) > 1 else None}
+                "note": split_reason(message)[1]}
         proposal = turn.propose("decide_leave", args)
         return f"{proposal['summary']}\nPress Confirm to record this decision."
     if is_hr:
@@ -231,20 +244,18 @@ def _rules_leave(turn: Turn, message: str) -> str:
         result = turn.read("hr_pending_leave")
         return (f"{result['total']} leave request(s) waiting for a decision:\n" + _requests_text(result["requests"], "", with_ids=True) +
                 "\nSay \"approve <ref>\" or \"reject <ref> because …\".") if result["requests"] else "No leave requests are waiting for a decision."
-    if re.search(r"\b(team|reports?|approv\w*|pending for me)\b", text):
+    if re.search(r"\b(team|reports?|approv\w*|pending for me)\b", head):
         result = turn.read("team_pending_leave")
         return (f"{result['total']} request(s) from your team waiting for you:\n" + _requests_text(result["requests"], "", with_ids=True) +
                 "\nSay \"approve <ref>\" or \"reject <ref> because …\".") if result["requests"] else "Nothing from your team is waiting for you."
-    if re.search(r"\bcancel\b", text):
+    if re.search(r"\bcancel\b", head):
         if request_id:
-            reason = re.split(r"\b(?:because|reason[:\s])\b", message, maxsplit=1, flags=re.I)
-            proposal = turn.propose("cancel_my_leave", {"request_id": request_id.group(1),
-                                                        "reason": reason[1].strip(" :.") if len(reason) > 1 else None})
+            proposal = turn.propose("cancel_my_leave", {"request_id": request_id.group(1), "reason": split_reason(message)[1]})
             return f"{proposal['summary']}\nPress Confirm to cancel it."
         result = turn.read("my_leave_requests")
         open_ones = [r for r in result["requests"] if r["can_cancel"]]
         return ("Which one? Say \"cancel <ref>\":\n" + _requests_text(open_ones, "")) if open_ones else "You have no leave that can be cancelled."
-    if re.search(r"\b(apply|book|take|request|need|want)\b", text) and not re.search(r"\b(status|my requests)\b", text):
+    if re.search(r"\b(apply|book|take|request|need|want)\b", head) and not re.search(r"\b(status|my requests)\b", head):
         return _rules_apply(turn, message)
     if re.search(r"\b(requests?|status|applied|history|upcoming)\b", text):
         result = turn.read("my_leave_requests")
@@ -257,18 +268,21 @@ def _rules_leave(turn: Turn, message: str) -> str:
 
 def _rules_apply(turn: Turn, message: str) -> str:
     today = today_ist()
-    code = _leave_type_code(turn.db, message)
-    dates = parse_dates(message, today)
+    head, reason = split_reason(message)  # the type and dates come from before the reason only
+    code = _leave_type_code(turn.db, head)
+    dates = parse_dates(head, today)
     if not code or not dates:
         missing = " and ".join(part for part, gone in (("the leave type (e.g. CL, SL, EL)", not code), ("the date(s)", not dates)) if gone)
         return f"I can prepare that. Please tell me {missing}, for example \"Apply CL on 12 Dec because of a family function\"."
-    start, end = min(dates[:2]), max(dates[:2])
+    if len(dates) > 2:
+        return "I found more than two dates. Please give one date, or a start and an end date, for example \"Apply EL from 12 Dec to 16 Dec\"."
+    start, end = min(dates), max(dates)
     half = None
-    if re.search(r"\bhalf[\s-]?day\b", message, re.I):
+    if re.search(r"\bhalf[\s-]?day\b", head, re.I):
         end = start
-        half = "second_half" if re.search(r"\b(second|afternoon|post[\s-]?lunch)\b", message, re.I) else "first_half"
-    reason_match = re.split(r"\b(?:because(?: of)?|due to|reason[:\s]|as)\b", message, maxsplit=1, flags=re.I)
-    reason = reason_match[1].strip(" :.") if len(reason_match) > 1 and len(reason_match[1].strip(" :.")) >= 3 else "Requested through the HR assistant"
+        half = "second_half" if re.search(r"\b(second|afternoon|post[\s-]?lunch)\b", head, re.I) else "first_half"
+    if not reason or len(reason) < 3:
+        reason = "Requested through the HR assistant"
     proposal = turn.propose("apply_leave", {"leave_type_code": code, "start_date": start.isoformat(), "end_date": end.isoformat(),
                                             "half_day": half, "reason": reason[:1000]})
     return f"{proposal['summary']}\nPress Confirm to send it to your approver."
@@ -276,9 +290,10 @@ def _rules_apply(turn: Turn, message: str) -> str:
 
 def _rules_attendance(turn: Turn, message: str) -> str:
     text = message.lower()
-    if re.search(r"check[\s-]?out|clock(ed)? ?out", text):
+    question = re.search(r"\b(did i|have i|when|what time)\b", text)
+    if re.search(r"check(?:\s+me)?[\s-]?out|clock(ed)? ?out", text) and not question:
         return turn.propose("check_out", {})["summary"] + "\nPress Confirm to check out."
-    if re.search(r"check[\s-]?in|clock(ed)? ?in", text) and not re.search(r"\b(did i|have i|when|what time)\b", text):
+    if re.search(r"check(?:\s+me)?[\s-]?in|clock(ed)? ?in", text) and not question:
         return turn.propose("check_in", {})["summary"] + "\nPress Confirm to check in."
     if re.search(r"\b(month|lop|summary|absent|late days|how many)\b", text):
         s = turn.read("my_attendance_month")
@@ -451,6 +466,8 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
         except LLMProviderError as error:
             logger.warning("Assistant LLM failed, answering with rules: %s", error)
             trace.step("llm", "chat", "error", _now(), type(error).__name__)
+    if reply is None and turn.proposals:  # the LLM failed after suggesting a change: keep that suggestion
+        reply = turn.proposals[0]["summary"] + "\nPress Confirm to go ahead."
     if reply is None:
         try:
             reply = answer_with_rules(turn, message, domain)

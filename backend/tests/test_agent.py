@@ -176,10 +176,46 @@ def test_confirm_rechecks_the_account(client, team, db):
     headers = team["asha"][1]
     action = _chat(client, headers, "check in")["actions"][0]
     db[USERS].update_one({"email": "asha@example.com"}, {"$set": {"role": "recruiter"}})
-    # The token still says employee, but the stored account changed: refuse and record the failure.
     response = client.post(f"{ACTIONS}/{action['id']}/confirm", headers=headers)
-    assert response.status_code in (401, 403)
-    assert db[AGENT_ACTIONS].find_one({"_id": action["id"]})["status"] in ("proposed", "failed")
+    assert response.status_code == 403
+    assert db[AGENT_ACTIONS].find_one({"_id": action["id"]})["status"] == "failed"
+
+
+def test_disabled_account_cannot_confirm(client, team, db):
+    headers = team["asha"][1]
+    action = _chat(client, headers, "check in")["actions"][0]
+    db[USERS].update_one({"email": "asha@example.com"}, {"$set": {"disabled": True}})
+    assert client.post(f"{ACTIONS}/{action['id']}/confirm", headers=headers).status_code == 401
+    assert db[AGENT_ACTIONS].find_one({"_id": action["id"]})["status"] == "proposed"
+
+
+def test_rules_parsing_regressions(client, team, db):
+    asha_headers, mira_headers = team["asha"][1], team["mira"][1]
+    # A date or a type word inside the reason never changes the request.
+    one_day = _chat(client, asha_headers, "Apply CL on 10 Dec because of a wedding on 20 Dec")["actions"][0]
+    assert "2026-12-10:" in one_day["summary"] and "1 working day" in one_day["summary"] and "a wedding on 20 Dec" in one_day["summary"]
+    client.post(f"{ACTIONS}/{one_day['id']}/cancel", headers=asha_headers)
+    assert "leave type" in _chat(client, asha_headers, "Apply leave on 10 Dec because I'm sick")["reply"]
+    noted = _chat(client, asha_headers, "Apply SL on 11 Dec reason: dentist appointment")["actions"][0]
+    assert noted["summary"].endswith("Reason: dentist appointment")
+    client.post(f"{ACTIONS}/{noted['id']}/confirm", headers=asha_headers)
+    request_id = db[LEAVE_REQUESTS].find_one({})["_id"]
+    # "late" in the note doesn't send a decision to attendance; "reason:" carries the note.
+    rejection = _chat(client, mira_headers, f"reject {request_id} reason: she was late twice this week")
+    assert rejection["domain"] == "leave" and "Note: she was late twice this week" in rejection["actions"][0]["summary"]
+    # Questions don't create check-in/out suggestions; "check me in" does.
+    assert _chat(client, asha_headers, "When did I check out?")["actions"] == []
+    assert _chat(client, asha_headers, "Check me in")["actions"][0]["tool"] == "check_in"
+
+
+def test_apply_preview_refuses_more_than_the_balance(client, team, db):
+    reply = _chat(client, team["asha"][1], "Apply CL from 2026-12-01 to 2026-12-31 because of travel")
+    assert reply["actions"] == [] and "available" in reply["reply"]
+
+
+def test_feb_29_rolls_to_the_next_valid_year():
+    from datetime import date
+    assert supervisor.parse_dates("29 feb", date(2027, 3, 10)) == [date(2028, 2, 29)]
 
 
 def test_hr_scope_and_salary_privacy(client, admin_headers, recruiter_headers, team, db):
@@ -190,9 +226,12 @@ def test_hr_scope_and_salary_privacy(client, admin_headers, recruiter_headers, t
     assert "recruitment assistant" in _chat(client, recruiter_headers, "shortlist candidates for the job")["reply"].lower()
     assert "own records" in _chat(client, team["asha"][1], "find Mira")["reply"]
     assert "payroll page" in _chat(client, recruiter_headers, "show salary")["reply"].lower()
-    # Admins see salary in the directory; it is never in the assistant's people search for anyone.
-    assert "annual_ctc" not in json.dumps(TOOLS["search_people"].handler(db, db[USERS].find_one({"_id": "recruiter-id"}),
-                                                                         TOOLS["search_people"].args(query="Asha")))
+    # Admins see salary in the directory; it is never in the assistant's people search, for any role.
+    for user_id in ("recruiter-id", "admin-id"):
+        viewer = db[USERS].find_one({"_id": user_id})
+        assert viewer is not None
+        found_rows = TOOLS["search_people"].handler(db, viewer, TOOLS["search_people"].args(query="Asha"))
+        assert found_rows["total"] == 1 and "1200000" not in json.dumps(found_rows)
 
 
 # --- LLM path ------------------------------------------------------------------------------------
@@ -279,3 +318,26 @@ def test_free_text_from_others_never_reaches_the_llm_and_chat_is_rate_limited(cl
     agent_api._recent.clear()
     assert client.post(CHAT, json={"message": "hello"}, headers=asha_headers).status_code == 200
     assert client.post(CHAT, json={"message": "hello"}, headers=asha_headers).status_code == 429
+
+
+def test_llm_budget_bad_arguments_and_fallback_keeps_a_proposal(client, team, db, monkeypatch):
+    many = LLMResponse(content="", tool_calls=[ToolCall(id=f"c{i}", name="my_leave_balances", arguments="{}") for i in range(10)])
+    fake = FakeLLM([many, LLMResponse(content="ok")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    _chat(client, team["asha"][1], "leave balance?")
+    results = [m for m in fake.seen[1]["messages"] if m["role"] == "tool"]
+    assert len(results) == 10 and sum("Too many lookups" in m["content"] for m in results) == 2
+
+    bad = FakeLLM([_call_raw("my_leave_balances", "not json"), LLMResponse(content="ok")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: bad)
+    _chat(client, team["asha"][1], "leave balance?")
+    assert "JSON object" in bad.seen[1]["messages"][-1]["content"]
+
+    failing = FakeLLM([_call("check_in"), LLMProviderError("down")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: failing)
+    reply = _chat(client, team["asha"][1], "check in please")
+    assert len(reply["actions"]) == 1 and reply["reply"].startswith(reply["actions"][0]["summary"])
+
+
+def _call_raw(name, arguments):
+    return LLMResponse(content="", tool_calls=[ToolCall(id="raw", name=name, arguments=arguments)])
