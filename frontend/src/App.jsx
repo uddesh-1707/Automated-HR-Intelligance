@@ -22,6 +22,7 @@ import LeavePage from "./pages/LeavePage";
 import PayrollPage from "./pages/PayrollPage";
 import MyPayslipsPage from "./pages/MyPayslipsPage";
 import DocumentsPage from "./pages/DocumentsPage";
+import TeamAccessPage from "./pages/TeamAccessPage";
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="leave" element={<LeavePage />} />
           <Route path="documents" element={<DocumentsPage />} />
           {user?.role === "admin" && <Route path="payroll" element={<PayrollPage />} />}
+          {user?.role === "admin" && <Route path="team" element={<TeamAccessPage />} />}
           <Route path="google-forms" element={<GoogleSetupPage />} />
         </Route>
       )}

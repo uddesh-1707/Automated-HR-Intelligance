@@ -1,3 +1,8 @@
+import os
+
+# Settings are read at import time and JWT_SECRET_KEY is required, so give tests a fixed value first.
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-jwt-secret-key-that-is-long-enough-123")
+
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 

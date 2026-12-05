@@ -118,6 +118,8 @@ function Requests() {
 
 function Balances() {
   const toast = useToast();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin"; // balance adjustments change pay, so they are admin-only
   const [year, setYear] = useState(Number(todayIst().slice(0, 4)));
   const [employees, setEmployees] = useState([]);
   const [employeeId, setEmployeeId] = useState("");
@@ -170,6 +172,7 @@ function Balances() {
           <>
             <p className="muted">{person?.full_name} · joined {person?.date_of_joining} · <Link className="text-link" to={`/attendance/${employeeId}`}>attendance</Link></p>
             <BalanceCards balances={balances} />
+            {!isAdmin ? <p className="muted">Only administrators can adjust balances, because adjustments affect pay.</p> : (
             <form className="holiday-form adjustment-form" onSubmit={adjust} aria-label="Adjust balance">
               <select required aria-label="Leave type to adjust" value={adjustment.leave_type_id} onChange={e => setAdjustment({ ...adjustment, leave_type_id: e.target.value })}>
                 <option value="">Leave type</option>
@@ -179,6 +182,7 @@ function Balances() {
               <input required minLength="3" maxLength="500" aria-label="Reason for adjustment" placeholder="Reason, e.g. carried forward from last year" value={adjustment.reason} onChange={e => setAdjustment({ ...adjustment, reason: e.target.value })} />
               <button className="button button-primary button-small">Adjust</button>
             </form>
+            )}
           </>
         )}
       </section>

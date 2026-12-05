@@ -53,6 +53,7 @@ describe("EmployeeDetailPage", () => {
     mocks.apiRequest.mockImplementation(path => {
       if (path === "/employees/emp-1") return Promise.resolve({ ...employee, compensation: null, compensation_visible: false });
       if (path.startsWith("/employees?")) return Promise.resolve({ items: [], total: 0, page: 1, page_size: 100 });
+      if (path.startsWith("/documents?")) return Promise.resolve({ items: [], total: 0, page: 1, page_size: 100 });
       return Promise.resolve([]);
     });
     renderPage();

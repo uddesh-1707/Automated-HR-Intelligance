@@ -21,6 +21,7 @@ PeopleFlow / "HRMS Automated Intelligence" is a digital HRMS. It started as a re
   - `context/AuthContext.jsx`: `useAuth()`.
   - `components/Toast.jsx`: `useToast()`.
 - **Database:** `peopleflow` on `mongodb://localhost:27017` (the MongoDB service runs locally). Configuration comes from the repo-root `.env`. **Never print or commit its secret values.**
+- **`JWT_SECRET_KEY` is required** (32+ characters). The backend refuses to start without it. Tests set their own value in `tests/conftest.py`.
 
 ## Commands (Windows, Git Bash paths)
 
@@ -54,7 +55,7 @@ Never create test accounts in the real `peopleflow` database.
 | Role | How it is created | Can access |
 |------|-------------------|------------|
 | `admin` | At startup, when `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) are both set in `.env` | Everything, including salaries |
-| `recruiter` | Signup with "I'm on the HR team" (`account_type: "hr"`, the API default) | All HR screens except salaries |
+| `recruiter` | **Invite-only.** An admin creates an invitation on the Team access page (`POST /auth/invites`), which gives a one-time link (`/signup?invite=…&email=…`, valid `HR_INVITE_EXPIRY_DAYS`, default 7). Signup with "I'm on the HR team" (`account_type: "hr"`, the API default) needs that `invite_token` and the invited email; anything else is 403. Only a hash of the token is stored (`hr_invites`). | All HR screens except salaries and leave balance adjustments |
 | `employee` | Signup with "I'm an employee" (`account_type: "employee"`). **The email must match a current employee record** that has no account yet. The account is linked both ways (`users.employee_id` and `employees.user_id`). | Only `/api/v1/me/*`: their own profile and own salary (they can edit their phone number), their own attendance (check in, check out, monthly calendar) their own leave (balances, apply, cancel) and their own **finalized** payslips (view, PDF download). **Managers** (employees with direct reports) can also approve or reject their direct reports' leave through `/me/leave/team-requests`. |
 
 - When an employee is exited, their account gets `disabled: True`. Login then returns 403 and existing tokens return 401.
@@ -103,22 +104,18 @@ Never create test accounts in the real `peopleflow` database.
 | 4 | Leave management | **Done.** Indian default types (CL 12, SL 12, EL 15, ML 182 calendar days, LWP unlimited and unpaid), admin-editable. Pro-rated yearly balances and HR adjustments. Employee applies with a live day count; the manager or HR approves or rejects (rejecting needs a note); cancellation rules. Approved leave shows in attendance (`on_leave` / `half_day_leave`): paid leave is not LOP, unpaid leave is. | `api/v1/leave.py`, `services/leave.py`, `api/v1/self_service.py`, `pages/LeavePage.jsx`, `pages/MyLeavePage.jsx`, `components/LeaveTables.jsx` |
 | 5 | Payroll (PF, tax, payslip PDF) | **Done (admin-only).** Indian rules: salary structure from CTC, PF, ESI, professional tax by state, TDS (new and old regime). Monthly runs (draft → finalized) from attendance paid days, warnings to acknowledge, CSV export, payslip PDF. Employees see finalized payslips. See "Payroll rules" below. | `api/v1/payroll.py`, `services/payroll.py`, `services/payroll_rules.py`, `services/payslip_pdf.py`, `pages/PayrollPage.jsx`, `pages/MyPayslipsPage.jsx`, `components/PayrollProfilePanel.jsx` |
 | 6 | Performance | Not started | — |
-| 7 | Employee self-service | **Mostly done.** Employee signup and sign-in, own profile and salary, edit own phone, own attendance, own leave, team leave approvals for managers, and own payslips. Next: documents. | `api/v1/self_service.py`, `pages/MyProfilePage.jsx`, `components/EmployeeLayout.jsx` |
-| 8 | Document management | Not started | — |
+| 7 | Employee self-service | **Mostly done.** Employee signup and sign-in, own profile and salary, edit own phone, own attendance, own leave, team leave approvals for managers, own payslips, own documents and policy acknowledgements. Next: performance and notifications. | `api/v1/self_service.py`, `pages/MyProfilePage.jsx`, `components/EmployeeLayout.jsx` |
+| 8 | Document management | **Done.** Employee documents with types, verification (pending/verified/rejected), versions, archive and expiry dates; sensitive types (ID, PAN, bank) admin-only on the HR side. Company policies with employee acknowledgements. Files are on local disk (`DOCUMENT_STORAGE_DIR`), not cloud storage yet; no expiry reminders yet. | `api/v1/documents.py`, `services/documents.py`, `api/v1/self_service.py`, `pages/DocumentsPage.jsx`, `components/EmployeeDocumentsPanel.jsx`, `components/DocumentWidgets.jsx` |
 | 9 | HR dashboard and analytics | Partial (recruitment dashboard; `/employees/summary`) | `DashboardPage.jsx` |
 | 10 | AI resume screening | Done (parsing, semantic matching, shortlisting) | `services/resume_parser.py`, `semantic_matching.py` |
 | 11 | AI HR chatbot / multi-agent | Recruitment assistant only. Supervisor and other agents not started. | `services/recruitment_agent.py` |
 
 ## Known open issues (fix when touching nearby code)
 
-- `api/v1/recruitment.py` around line 310: `process_application` is called twice.
-- `api/v1/interviews.py`: `DuplicateKeyError` is used but not imported.
-- Dashboard active count uses the `is_active` field inconsistently.
-- `delivery_failure_type` is missing from the email status projection.
-- The public apply endpoint is `async` but does blocking I/O. Make it `def`, or move the blocking work off the event loop.
-- HR (recruiter) signup is still open to anyone. Restrict it, or make it invite-only, before going live. Employee signup is already restricted to directory emails.
-- The JWT secret falls back to a random default, which logs everyone out on every restart. Require it in `.env`.
-- Recruiters can adjust leave balances and approve leave, and both affect pay. Consider making balance adjustments admin-only.
+- Recruiters can still approve leave, which affects pay (balance adjustments are admin-only since 2026-12-05).
+- Invitations are not emailed yet: the admin copies the link from the Team access page.
+- Interview plans and emails can stay stuck in "confirming" or "sending" if the process dies mid-step; nothing resets them yet.
+- Resume scoring (`ats_score` and the shortlist assessment) uses parsed resume values, not what the applicant typed on the form. The candidate record keeps the applicant's values.
 - Nobody is notified about leave yet: no email when someone applies or gets a decision. SMTP is already available in `services/email_notifications.py`.
 - Leave carry-forward is done by hand: HR adds an adjustment at the start of the year. The "sandwich rule" (counting a weekend between two leave days) is not applied.
 - **Payroll tax rules are FY 2025-26 (Budget 2025).** Check them against the current Budget before finalizing FY 2026-27 months; they are editable only through `PATCH /payroll/settings` (the UI shows them read-only).
@@ -165,6 +162,14 @@ Never create test accounts in the real `peopleflow` database.
 - **Outputs:** payslip PDF (PyMuPDF HTML, values escaped; bank account masked), CSV export (formula-injection safe; audited because it contains bank details).
 
 ## Changelog
+
+- **2026-12-05:** Phase 0 hardening (fixes and security):
+  - HR (recruiter) signup is now **invite-only**: admin Team access page, `/auth/invites` endpoints, invitation code on the signup page (filled in from the link).
+  - `JWT_SECRET_KEY` is required; the random fallback is gone.
+  - Leave balance adjustments are admin-only (API and UI).
+  - Fixed: applications from Google Forms were processed twice; `interviews.py` was missing the `DuplicateKeyError` import (a duplicate gave 500 instead of 409); the email status endpoint never returned `delivery_failure_type`, so Retry never showed; background processing overwrote the education and experience applicants entered; the public apply endpoint was `async` but blocked the event loop.
+  - Stopped committing compiled Python (`.pyc`); removed duplicate keys from `.env.example`; fixed a frontend test whose mock had no reply for the documents panel.
+  - Tests: backend 154, frontend 26.
 
 - **2026-12-04:** Added Payroll (feature 5):
   - backend module (rules as pure functions, runs, payslips, PDF, CSV), 29 API and rule tests including 7 regression tests from the code review;

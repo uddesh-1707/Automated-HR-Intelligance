@@ -68,3 +68,18 @@ def test_google_intake_rejects_duplicates_and_unreadable_files(client, admin_hea
     )
     assert client.post(endpoint, headers=headers, json=unsupported).status_code == 415
     assert len(client.get("/api/v1/recruitment/applications", headers=admin_headers).json()) == 1
+
+
+def test_google_intake_queues_processing_exactly_once(client, admin_headers, monkeypatch):
+    from app.api.v1 import recruitment
+
+    calls = []
+    monkeypatch.setattr(recruitment, "process_application", lambda _db, application_id: calls.append(application_id))
+    create_job(client, admin_headers)
+    response = client.post(
+        "/api/v1/recruitment/google-forms/applications",
+        headers={"X-Integration-Key": "test-integration-secret"},
+        json=submission(),
+    )
+    assert response.status_code == 201, response.text
+    assert calls == [response.json()["id"]]

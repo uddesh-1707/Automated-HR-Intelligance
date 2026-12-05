@@ -111,3 +111,28 @@ def test_job_scoring_weights_must_total_one_hundred(client, admin_headers):
         json={"title": "Bad Weights", "scoring_weights": {"skills": 10}},
     )
     assert response.status_code == 422
+
+
+def test_background_processing_keeps_what_the_applicant_entered(client, admin_headers, monkeypatch):
+    from app.api.v1 import recruitment
+    from app.core.database import get_database
+    from app.models import APPLICATIONS, CANDIDATES
+    from app.services.application_processing import process_application
+
+    queued = []
+    monkeypatch.setattr(recruitment, "process_application", lambda _db, application_id: queued.append(application_id))
+    _job, publish = published_job(client, admin_headers)
+    token = publish.json()["public_url"].rsplit("/", 1)[1]
+    submitted = client.post(
+        f"/api/v1/recruitment/public/jobs/{token}/applications",
+        data=application_form(token, education="MSc Data Science", experience_years="2"),
+        files={"resume": ("resume.docx", make_docx(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert submitted.status_code == 202, submitted.text
+    assert queued == [submitted.json()["application_id"]]
+    db = next(client.app.dependency_overrides[get_database]())
+    process_application(db, queued[0])  # the parser reads "five years" from the resume
+    candidate = db[CANDIDATES].find_one({"email": "taylor@example.com"})
+    assert candidate["education"] == "MSc Data Science"
+    assert candidate["experience_years"] == 2
+    assert db[APPLICATIONS].find_one({"_id": queued[0]})["parsing_status"] == "completed"

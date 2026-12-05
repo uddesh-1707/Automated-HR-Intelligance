@@ -173,6 +173,8 @@ def test_ambiguous_smtp_failure_is_not_reported_as_sent_or_retried(client, admin
         headers=admin_headers,
     )
     assert status_response.json()["delivery_status"] == "unknown"
+    # Regression: the status endpoint must report the failure type, or the UI can't decide whether to offer Retry.
+    assert status_response.json()["delivery_failure_type"] == "unknown"
     assert client.post(
         f"/api/v1/recruitment/email-drafts/{draft['_id']}/approve-and-send",
         headers=admin_headers,

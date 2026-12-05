@@ -1,8 +1,7 @@
-import secrets
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +14,8 @@ class Settings(BaseSettings):
 
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_database: str = "peopleflow"
-    jwt_secret_key: str = secrets.token_urlsafe(48)
+    # Required: a random fallback would sign everyone out on every restart. Set JWT_SECRET_KEY in .env.
+    jwt_secret_key: str = Field(min_length=32)
     jwt_expiration_minutes: int = Field(default=60, ge=5, le=1440)
     resume_storage_dir: Path = Path("./private_uploads")
     max_resume_size_bytes: int = Field(default=5 * 1024 * 1024, ge=1, le=10 * 1024 * 1024)
@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     # Interview evaluation links and meeting provider
     evaluation_link_expiry_days: int = Field(default=14, ge=1, le=90)
+    hr_invite_expiry_days: int = Field(default=7, ge=1, le=30)
     evaluation_allow_before_start: bool = False
     meeting_provider: str = "none"  # none | zoom | webhook
     meeting_link_expiry_hours: int = Field(default=24, ge=1, le=720)
@@ -108,7 +109,15 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    try:
+        return Settings()
+    except ValidationError as exc:
+        if any(error["loc"] == ("jwt_secret_key",) and error["type"] == "missing" for error in exc.errors()):
+            raise RuntimeError(
+                "JWT_SECRET_KEY is not set. Add it to the repo-root .env. Generate a value with: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            ) from None
+        raise
 
 
 settings = get_settings()

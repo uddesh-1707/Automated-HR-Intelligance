@@ -80,5 +80,5 @@ def employee_balances(
 
 
 @router.post("/employees/{employee_id}/adjustments", response_model=list[LeaveBalance], status_code=status.HTTP_201_CREATED)
-def add_adjustment(employee_id: str, data: LeaveAdjustmentCreate, db: MongoDatabase, user: HRUser) -> list[LeaveBalance]:
+def add_adjustment(employee_id: str, data: LeaveAdjustmentCreate, db: MongoDatabase, user: AdminUser) -> list[LeaveBalance]:
     return service.add_adjustment(db, employee_id, data, user)

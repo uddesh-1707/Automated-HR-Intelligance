@@ -54,3 +54,13 @@ def test_interview_scheduling_validation_and_status_updates(client, admin_header
     assert update.status_code == 200
     assert update.json()["status"] == "completed"
     assert client.get(endpoint, headers=admin_headers).json()[0]["status"] == "completed"
+
+
+def test_interviews_router_can_report_duplicate_interviews():
+    # Regression: create_interview catches DuplicateKeyError, which used to be missing from the imports,
+    # so a duplicate raised NameError (500) instead of returning 409.
+    from pymongo.errors import DuplicateKeyError
+
+    from app.api.v1 import interviews
+
+    assert interviews.DuplicateKeyError is DuplicateKeyError

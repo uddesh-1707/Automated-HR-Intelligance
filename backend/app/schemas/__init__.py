@@ -18,6 +18,8 @@ class SignupRequest(BaseModel):
     password: str = Field(min_length=12, max_length=128)
     # "employee" accounts must match a current record in the employee directory.
     account_type: Literal["hr", "employee"] = "hr"
+    # Required for "hr" accounts: the one-time token from an administrator's invitation link.
+    invite_token: str | None = Field(default=None, max_length=200)
 
 
 class UserRead(BaseModel):

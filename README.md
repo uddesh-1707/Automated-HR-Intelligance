@@ -24,8 +24,8 @@ The implementation follows a **FastAPI + React/Vite + MongoDB** architecture. It
 
 ### 1. HR Authentication and Authorization
 
-- HR users can register using email and password.
-- Public signup creates recruiter-role accounts only.
+- HR (recruiter) signup is invite-only: an administrator creates a one-time invitation link on the Team access page.
+- Employees sign up with the work email that is already in the employee directory.
 - Administrator accounts are configured through backend bootstrap settings.
 - Passwords are securely hashed using Argon2.
 - API authentication uses expiring JWT tokens.
@@ -194,7 +194,7 @@ Configure the following variables in the repository-root `.env` file.
 
 | Variable | Description |
 |---|---|
-| `JWT_SECRET_KEY` | Secret used to sign JWT tokens |
+| `JWT_SECRET_KEY` | **Required** (32+ characters). Secret used to sign JWT tokens; the backend won't start without it |
 | `MONGODB_URI` | MongoDB connection URI |
 | `MONGODB_DATABASE` | MongoDB database name; default is `peopleflow` |
 | `BOOTSTRAP_ADMIN_EMAIL` | Initial administrator email |
@@ -233,8 +233,8 @@ Never commit `.env` files, API keys, database credentials, or service-account JS
 
 1. Start the backend and frontend.
 2. Sign in using the bootstrap administrator credentials.
-3. HR teammates can register using their email and password.
-4. Signup automatically assigns the recruiter role.
+3. Open **Team access** and invite HR teammates by email. Send each person the one-time link.
+4. They sign up from the link and get the recruiter role. Signup without an invitation is refused.
 
 ### 2. Create and Publish Jobs
 
@@ -397,6 +397,7 @@ All API routes use the `/api/v1` prefix.
 |---|---|
 | Login | `POST /auth/login` |
 | Signup | `POST /auth/signup` |
+| HR invitations (admin) | `/auth/invites` |
 | Current User | `GET /auth/me` |
 | Jobs | `/recruitment/jobs` |
 | Applications | `/recruitment/applications` |
@@ -442,7 +443,7 @@ pytest
 Backend tests cover:
 
 - Authentication.
-- Recruiter-only signup.
+- Invite-only HR signup.
 - Google Forms secret and payload validation.
 - Private resume storage and downloads.
 - Duplicate applications.

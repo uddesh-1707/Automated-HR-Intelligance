@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { ErrorMessage } from "../components/Feedback";
 
@@ -11,7 +11,7 @@ const ACCOUNT_TYPES = {
   },
   hr: {
     label: "I'm on the HR team",
-    intro: "Create a recruiter account to manage hiring and the employee directory.",
+    intro: "HR accounts are invite-only. Open the invitation link an administrator sent you, or paste its code below.",
     note: "New HR accounts have recruiter access. Administrator access is restricted."
   }
 };
@@ -19,8 +19,11 @@ const ACCOUNT_TYPES = {
 export default function SignupPage() {
   const { authenticate } = useAuth();
   const navigate = useNavigate();
-  const [accountType, setAccountType] = useState("employee");
-  const [form, setForm] = useState({ email: "", password: "" });
+  const [params] = useSearchParams();
+  const invitedToken = params.get("invite") || "";
+  const [accountType, setAccountType] = useState(invitedToken ? "hr" : "employee");
+  const [form, setForm] = useState({ email: params.get("email") || "", password: "" });
+  const [inviteToken, setInviteToken] = useState(invitedToken);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const copy = ACCOUNT_TYPES[accountType];
@@ -34,7 +37,9 @@ export default function SignupPage() {
     }
     setBusy(true);
     try {
-      await authenticate("/auth/signup", { ...form, account_type: accountType });
+      const body = { ...form, account_type: accountType };
+      if (accountType === "hr") body.invite_token = inviteToken.trim();
+      await authenticate("/auth/signup", body);
       navigate("/");
     } catch (err) {
       setError(err.message);
@@ -53,7 +58,7 @@ export default function SignupPage() {
           ))}
         </div>
         <p className="muted">{copy.intro}</p><ErrorMessage>{error}</ErrorMessage>
-        <form onSubmit={submit} className="stack-form"><label>Work email<input type="email" required autoComplete="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@company.com" /></label><label>Password<input type="password" required minLength="12" maxLength="128" autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="At least 12 characters" /></label><button className="button button-primary button-wide" disabled={busy}>{busy ? "Creating account…" : accountType === "employee" ? "Create employee account" : "Create HR account"}<span>→</span></button></form>
+        <form onSubmit={submit} className="stack-form"><label>Work email<input type="email" required autoComplete="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@company.com" /></label><label>Password<input type="password" required minLength="12" maxLength="128" autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="At least 12 characters" /></label>{accountType === "hr" && <label>Invitation code<input required value={inviteToken} onChange={e => setInviteToken(e.target.value)} placeholder="From your invitation link" /></label>}<button className="button button-primary button-wide" disabled={busy}>{busy ? "Creating account…" : accountType === "employee" ? "Create employee account" : "Create HR account"}<span>→</span></button></form>
         <div className="auth-switch">Already have an account? <Link to="/login">Sign in</Link></div><div className="auth-secure">◈ <span>{copy.note}</span></div></div></main>
     </div>
   );

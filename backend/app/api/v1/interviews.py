@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
 from app.api.deps import HRUser
 from app.core.config import settings

@@ -307,7 +307,6 @@ def create_application(
             db[CANDIDATES].delete_one({"_id": candidate_id})
         logger.exception("Unable to persist candidate application")
         raise HTTPException(status_code=500, detail="Application could not be saved. Please try again.")
-    background_tasks.add_task(process_application, db, application["_id"])
     candidate_data["_id"] = candidate_id
     background_tasks.add_task(process_application, db, application["_id"])
     return application_response(application, candidate_data, job)
@@ -600,7 +599,7 @@ def get_public_job(public_token: str, db: MongoDatabase) -> PublicJobRead:
     response_model=PublicApplicationReceipt,
     status_code=status.HTTP_202_ACCEPTED,
 )
-async def submit_public_application(
+def submit_public_application(
     public_token: str,
     background_tasks: BackgroundTasks,
     db: MongoDatabase,
@@ -646,7 +645,7 @@ async def submit_public_application(
         raise HTTPException(status_code=415, detail="Upload a PDF or DOCX resume.")
     if resume.content_type not in (expected_type, "application/octet-stream"):
         raise HTTPException(status_code=415, detail="Resume file type does not match its extension.")
-    content = await resume.read(settings.max_resume_size_bytes + 1)
+    content = resume.file.read(settings.max_resume_size_bytes + 1)
     if not content or len(content) > settings.max_resume_size_bytes:
         raise HTTPException(status_code=413, detail="Resume must be non-empty and no larger than 5 MB.")
     if extension == ".pdf" and not content.startswith(b"%PDF-"):
@@ -707,6 +706,8 @@ async def submit_public_application(
         "scoring_version": None,
         "hr_notes": "",
         "additional_answers": answers_data,
+        # What the applicant typed on the form. Background processing must not replace it with parsed values.
+        "applicant_provided": {"education": education or None, "experience_years": experience_years},
         "candidate_experience_years": experience_years,
         "candidate_education": education.casefold() if education else (parsed["education"] or "").casefold(),
         "candidate_skills": [skill.casefold() for skill in parsed["skills"]],
@@ -1081,7 +1082,7 @@ def get_email_draft(draft_id: str, db: MongoDatabase, user: HRUser) -> dict:
 def get_email_status(draft_id: str, db: MongoDatabase, user: HRUser) -> dict:
     draft = db["email_logs"].find_one(
         {"_id": draft_id},
-        {"approval_status": 1, "delivery_status": 1, "sent_at": 1, "error_message": 1},
+        {"approval_status": 1, "delivery_status": 1, "sent_at": 1, "error_message": 1, "delivery_failure_type": 1},
     )
     if draft is None:
         raise HTTPException(status_code=404, detail="Email record not found.")

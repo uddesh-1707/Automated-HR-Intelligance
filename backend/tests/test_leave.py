@@ -191,6 +191,16 @@ def test_hr_adjusts_balances(client, admin_headers, asha):
     }, headers=admin_headers).status_code == 422
 
 
+def test_balance_adjustments_are_admin_only(client, admin_headers, asha):
+    recruiter = client.post("/api/v1/auth/login", json={"email": "recruiter@example.com", "password": "test-password-123"})
+    headers = {"Authorization": f"Bearer {recruiter.json()['access_token']}"}
+    types = _types(client, admin_headers, f"{HR}/types")
+    response = client.post(f"{HR}/employees/{asha[0]['id']}/adjustments", json={
+        "leave_type_id": types["EL"]["id"], "year": 2026, "days": 2, "reason": "Adjustments change pay",
+    }, headers=headers)
+    assert response.status_code == 403
+
+
 def test_leave_types_admin_only_and_access_separation(client, admin_headers, asha):
     recruiter = client.post("/api/v1/auth/login", json={"email": "recruiter@example.com", "password": "test-password-123"})
     recruiter_auth = {"Authorization": f"Bearer {recruiter.json()['access_token']}"}

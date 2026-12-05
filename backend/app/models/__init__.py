@@ -30,6 +30,7 @@ PAYSLIPS = "payslips"
 EMPLOYEE_DOCUMENTS = "employee_documents"
 POLICIES = "policies"
 POLICY_ACKNOWLEDGEMENTS = "policy_acknowledgements"
+HR_INVITES = "hr_invites"
 
 
 def new_id() -> str:
@@ -100,3 +101,5 @@ def create_indexes(db: Database) -> None:
     db[POLICY_ACKNOWLEDGEMENTS].create_index("employee_id")
     db[DEPARTMENTS].create_index("name_normalized", unique=True)
     db[EMPLOYEE_HISTORY].create_index([("employee_id", 1), ("created_at", -1)])
+    db[HR_INVITES].create_index("token_hash", unique=True)
+    db[HR_INVITES].create_index([("email", 1), ("created_at", -1)])

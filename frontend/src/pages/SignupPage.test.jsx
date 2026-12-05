@@ -41,23 +41,34 @@ describe("SignupPage", () => {
     }));
   });
 
-  it("submits HR (recruiter) signup when HR is chosen", async () => {
+  it("asks HR signups for an invitation code and sends it", async () => {
     render(
       <MemoryRouter>
         <SignupPage />
       </MemoryRouter>
     );
-    expect(screen.getByLabelText("Work email")).toBeInTheDocument();
-    expect(screen.getByLabelText("Password")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/invite/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/invitation code/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "I'm on the HR team" }));
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "hr@example.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-horse-battery" } });
+    fireEvent.change(screen.getByLabelText("Invitation code"), { target: { value: " invite-123 " } });
     fireEvent.click(screen.getByRole("button", { name: /create hr account/i }));
     await waitFor(() => expect(mocks.authenticate).toHaveBeenCalledWith("/auth/signup", {
       email: "hr@example.com",
       password: "correct-horse-battery",
-      account_type: "hr"
+      account_type: "hr",
+      invite_token: "invite-123"
     }));
+  });
+
+  it("fills in HR signup from an invitation link", () => {
+    render(
+      <MemoryRouter initialEntries={["/signup?invite=tok-9&email=hr%40example.com"]}>
+        <SignupPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole("radio", { name: "I'm on the HR team" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Work email")).toHaveValue("hr@example.com");
+    expect(screen.getByLabelText("Invitation code")).toHaveValue("tok-9");
   });
 });

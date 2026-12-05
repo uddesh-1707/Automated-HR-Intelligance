@@ -18,8 +18,13 @@ def _headers(response):
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def test_hr_signup_still_creates_recruiter(client):
-    response = client.post("/api/v1/auth/signup", json={"email": "new-hr@example.com", "password": PASSWORD})
+def test_hr_signup_needs_an_invitation(client, admin_headers):
+    refused = client.post("/api/v1/auth/signup", json={"email": "new-hr@example.com", "password": PASSWORD})
+    assert refused.status_code == 403
+    invite = client.post("/api/v1/auth/invites", json={"email": "new-hr@example.com"}, headers=admin_headers).json()
+    response = client.post(
+        "/api/v1/auth/signup", json={"email": "new-hr@example.com", "password": PASSWORD, "invite_token": invite["token"]}
+    )
     assert response.status_code == 201
     assert response.json()["user"]["role"] == "recruiter"
 

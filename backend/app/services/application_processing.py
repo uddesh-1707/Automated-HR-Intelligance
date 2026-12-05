@@ -112,14 +112,19 @@ def process_application(db: Database, application_id: str) -> None:
         candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]})
         if candidate is None:
             raise ValueError("Candidate record is missing.")
+        provided = application.get("applicant_provided") or {}
         db[CANDIDATES].update_one(
             {"_id": candidate["_id"]},
             {
                 "$set": {
                     "phone": candidate.get("phone") or parsed["phone"],
                     "skills": parsed["skills"],
-                    "experience_years": parsed["experience_years"],
-                    "education": parsed["education"],
+                    # Values the applicant entered on the form win over what the parser guessed.
+                    "experience_years": (
+                        provided["experience_years"] if provided.get("experience_years") is not None
+                        else parsed["experience_years"]
+                    ),
+                    "education": provided.get("education") or parsed["education"],
                     "experience": parsed["experience"],
                     "projects": parsed["projects"],
                     "certifications": parsed["certifications"],
