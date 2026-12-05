@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { apiRequest, clearAccessToken, saveAccessToken } from "./api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_EXPIRED_EVENT, apiRequest, clearAccessToken, errorMessage, saveAccessToken } from "./api";
 
 describe("apiRequest", () => {
   beforeEach(() => {
@@ -26,3 +26,48 @@ describe("apiRequest", () => {
   });
 });
 
+function reply(status, body) {
+  return Promise.resolve({ ok: false, status, json: () => Promise.resolve(body) });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+describe("errorMessage", () => {
+  it("turns a validation error list into readable text", () => {
+    const body = { detail: [
+      { loc: ["body", "date_of_exit"], msg: "Value error, The exit date is before joining." },
+      { loc: ["query", "month"], msg: "String should match pattern" }
+    ] };
+    expect(errorMessage(body)).toBe("date_of_exit: The exit date is before joining.; month: String should match pattern");
+  });
+
+  it("keeps string details and falls back for anything else", () => {
+    expect(errorMessage({ detail: "Not found" })).toBe("Not found");
+    expect(errorMessage({})).toBe("The request could not be completed.");
+  });
+});
+
+describe("apiRequest session expiry", () => {
+  it("ends the session on a 401 from a signed-in request", async () => {
+    sessionStorage.setItem("hrms_access_token", "expired");
+    vi.stubGlobal("fetch", vi.fn(() => reply(401, { detail: "Session expired" })));
+    const listener = vi.fn();
+    window.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    await expect(apiRequest("/employees")).rejects.toMatchObject({ status: 401, message: "Session expired" });
+    window.removeEventListener(SESSION_EXPIRED_EVENT, listener);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem("hrms_access_token")).toBeNull();
+  });
+
+  it("leaves a failed sign-in alone", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => reply(401, { detail: "Wrong email or password" })));
+    const listener = vi.fn();
+    window.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    await expect(apiRequest("/auth/login", { method: "POST", body: {} })).rejects.toThrow("Wrong email or password");
+    window.removeEventListener(SESSION_EXPIRED_EVENT, listener);
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

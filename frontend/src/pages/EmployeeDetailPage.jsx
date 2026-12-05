@@ -6,6 +6,7 @@ import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { useToast } from "../components/Toast";
 import PayrollProfilePanel from "../components/PayrollProfilePanel";
 import EmployeeDocumentsPanel from "../components/EmployeeDocumentsPanel";
+import { todayIst } from "../services/attendanceOptions";
 import { EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, blankToNull, formatDate, formatMoney, label } from "../services/employeeOptions";
 
 const FIELD_LABELS = {
@@ -55,7 +56,13 @@ export default function EmployeeDetailPage() {
       .catch(err => setError(err.message));
   }, [employeeId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    // Another employee opened from this page: never keep the previous person's form or exit draft
+    setEmployee(null);
+    setForm(null);
+    setExitForm(null);
+    load();
+  }, [load]);
 
   function change(event) {
     setForm(current => ({ ...current, [event.target.name]: event.target.value }));
@@ -120,7 +127,7 @@ export default function EmployeeDetailPage() {
         <div className="detail-head-actions">
           <span className={`badge employee-${employee.status}`}>{label(EMPLOYEE_STATUSES, employee.status)}</span>
           <Link className="button button-quiet" to={`/attendance/${employee.id}`}>Attendance</Link>
-          {!exited && !exitForm && <button className="button button-quiet" onClick={() => setExitForm({ date_of_exit: new Date().toISOString().slice(0, 10), reason: "" })}>Record exit</button>}
+          {!exited && !exitForm && <button className="button button-quiet" onClick={() => setExitForm({ date_of_exit: todayIst(), reason: "" })}>Record exit</button>}
         </div>
       </div>
       <ErrorMessage>{error}</ErrorMessage>

@@ -240,7 +240,7 @@ function LeaveTypes() {
                 <td><b>{item.code}</b></td>
                 <td>{item.name}</td>
                 <td>{isAdmin ? (
-                  <input className="quota-input" type="number" min="0" step="0.5" aria-label={`${item.name} days per year`} defaultValue={item.annual_quota ?? ""} placeholder="No limit"
+                  <input key={`${item.id}-${item.annual_quota}`} className="quota-input" type="number" min="0" step="0.5" aria-label={`${item.name} days per year`} defaultValue={item.annual_quota ?? ""} placeholder="No limit"
                     onBlur={e => { const value = e.target.value === "" ? null : Number(e.target.value); if (value !== item.annual_quota) update(item, { annual_quota: value }); }} />
                 ) : formatBalance(item.annual_quota)}</td>
                 {["paid", "allow_half_day", "counts_all_days", "active"].map(field => (

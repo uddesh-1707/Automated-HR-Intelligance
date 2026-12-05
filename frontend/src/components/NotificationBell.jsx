@@ -62,8 +62,9 @@ export default function NotificationBell() {
           setItems(current => (current ? [message.notification, ...current].slice(0, 10) : current));
         }
       };
-      socket.onclose = () => {
-        if (stopped) return;
+      socket.onclose = event => {
+        // 1008: the server refused the session (disabled account, bad token). Polling still covers the bell.
+        if (stopped || event?.code === 1008 || !getAccessToken()) return;
         retryTimer = setTimeout(connect, delay); // also reconnects with a fresh token after expiry
         delay = Math.min(delay * 2, MAX_RETRY_MS);
       };

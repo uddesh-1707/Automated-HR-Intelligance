@@ -31,7 +31,7 @@ export default function MyAttendancePage() {
   useEffect(() => {
     apiRequest("/me/attendance/today").then(setToday).catch(err => setError(err.message));
   }, []);
-  useEffect(() => { loadMonth(); }, [loadMonth]);
+  useEffect(() => { setCalendar(null); loadMonth(); }, [loadMonth]);  // month changed: drop the old calendar
 
   async function mark(action) {
     setBusy(true);

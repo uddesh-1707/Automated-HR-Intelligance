@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { apiRequest, clearAccessToken, saveAccessToken } from "../services/api";
+import { SESSION_EXPIRED_EVENT, apiRequest, clearAccessToken, saveAccessToken } from "../services/api";
 
 const AuthContext = createContext(null);
 
@@ -19,6 +19,12 @@ export function AuthProvider({ children }) {
         setUser(null);
       })
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const expired = () => setUser(null);  // Protected routes then send the person to the login page
+    window.addEventListener(SESSION_EXPIRED_EVENT, expired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, expired);
   }, []);
 
   async function authenticate(path, data) {

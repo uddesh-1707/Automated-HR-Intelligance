@@ -4,10 +4,11 @@ import { apiRequest } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { useToast } from "../components/Toast";
+import { todayIst } from "../services/attendanceOptions";
 import { EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, blankToNull, formatDate, label } from "../services/employeeOptions";
 
 const PAGE_SIZE = 25;
-const EMPTY_FORM = {
+const emptyForm = () => ({
   full_name: "",
   email: "",
   phone: "",
@@ -16,10 +17,10 @@ const EMPTY_FORM = {
   manager_id: "",
   employment_type: "full_time",
   work_location: "",
-  date_of_joining: new Date().toISOString().slice(0, 10),
+  date_of_joining: todayIst(),  // the business date (IST), worked out when the form is reset
   annual_ctc: "",
   currency: "INR"
-};
+});
 
 export default function EmployeesPage() {
   const { user } = useAuth();
@@ -34,7 +35,7 @@ export default function EmployeesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [newDepartment, setNewDepartment] = useState("");
 
@@ -100,7 +101,7 @@ export default function EmployeesPage() {
         }
       });
       toast.success(`${created.full_name} added as ${created.employee_code}.`);
-      setForm(EMPTY_FORM);
+      setForm(emptyForm());
       setShowForm(false);
       loadReferenceData();
       loadEmployees();

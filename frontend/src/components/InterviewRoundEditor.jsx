@@ -2,9 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
 import { ErrorMessage } from "./Feedback";
 
+// crypto.randomUUID exists only in secure contexts (HTTPS or localhost); fall back elsewhere, e.g. a LAN IP over http.
+function newRoundId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID().replaceAll("-", "");
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function newRound(order) {
   return {
-    round_id: crypto.randomUUID().replaceAll("-", ""),
+    round_id: newRoundId(),
     name: "",
     order,
     duration_minutes: 60,

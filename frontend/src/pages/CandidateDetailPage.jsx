@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiRequest } from "../services/api";
+import { downloadFile } from "../services/download";
 import { ErrorMessage, StageBadge } from "../components/Feedback";
 
 const stages = ["needs_review", "screening", "interview", "offer", "hired", "rejected"];
@@ -218,13 +219,8 @@ export default function CandidateDetailPage() {
   async function downloadResume() {
     setError("");
     try {
-      const blob = await apiRequest(`/recruitment/applications/${applicationId}/resume`, { responseType: "blob" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = application.resume_filename;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      // Revoking the object URL right after click() can cancel the download in some browsers; downloadFile waits.
+      await downloadFile(`/recruitment/applications/${applicationId}/resume`, application.resume_filename);
     } catch (err) {
       setError(err.message);
     }

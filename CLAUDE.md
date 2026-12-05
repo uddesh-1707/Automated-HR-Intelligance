@@ -124,6 +124,14 @@ Never create test accounts in the real `peopleflow` database.
 - Leave carry-forward is done by hand: HR adds an adjustment at the start of the year. The "sandwich rule" (counting a weekend between two leave days) is not applied.
 - **Payroll tax rules are FY 2025-26 (Budget 2025).** Check them against the current Budget before finalizing FY 2026-27 months; they are editable only through `PATCH /payroll/settings` (the UI shows them read-only).
 - Payroll does not yet do: full and final settlement (leave encashment, gratuity, notice recovery), arrears, bonuses or reimbursements, Form 16, PF/ESI challan files, surcharge marginal relief, women's PT exemptions, or a bank transfer file.
+- **Employee signup does not verify the email address.** Anyone who knows a current employee's work email can claim that account first. Fix with an emailed claim link or an admin-issued employee invitation.
+- HR users can approve their own leave requests.
+- Deleting an application or job leaves its Zoom meetings and Pinecone vectors behind. A meeting invalidation that fails is not retried.
+- Recruitment lists (`/recruitment/applications`, `/interviews`) have no server-side pagination, and `GET /interviews` can wait on outbound meeting-provider calls.
+- Cancelling an interview sends no email. An attachment left out of an email is not recorded. The email idempotency key skips a reschedule back to an earlier time (A → B → A).
+- Shortlist rows go stale after a candidate is hired or rejected; rerunning matching overwrites HR's edits to the candidate. The LLM's "quote from the resume" check can be gamed by text in the resume.
+- A public application updates the existing candidate record before the application itself is saved.
+- The document expiry reminder is marked as sent even if only some recipients were notified.
 - The `/security-review` skill needs a git remote (`origin/HEAD`). It fails in this repository until one is added.
 
 ## Attendance rules (reference)
@@ -141,7 +149,10 @@ Never create test accounts in the real `peopleflow` database.
 - **HR corrections:**
   - `PUT /attendance/employees/{id}/days/{date}` with times and/or a status, and a reason.
   - Future dates and dates outside employment are refused.
+  - Only the times that are sent are changed: a status-only correction keeps the recorded punches.
   - Each correction is written to the `audit_logs` collection with before and after values.
+- **Finalized months are locked.** Once a payroll run for a month is finalized, attendance corrections, holiday changes, applying for leave, approving leave and cancelling approved leave that touch that month return 409 (`attendance.ensure_month_open`).
+- **Relieved:** when an exit is recorded with a future exit date, days after the exit was recorded with no attendance record show `relieved` (paid notice period, not LOP) instead of `absent`.
 - **Holidays:** `holidays` collection, one per date. The seed adds Republic Day, Independence Day and Gandhi Jayanti. HR adds state and festival holidays.
 - **Approved leave** overrides the day:
   - Full-day leave shows `on_leave`. LOP is 0 if the leave is paid and 1 if unpaid. Check-in is refused, and so are HR corrections: cancel the leave first.
@@ -189,6 +200,13 @@ Never create test accounts in the real `peopleflow` database.
 - **UI:** floating ✦ launcher in `EmployeeLayout`; HR page `/assistant` (nav "HR assistant"). Action cards with Confirm / Cancel.
 
 ## Changelog
+
+- **2026-12-05:** Bug sweep across the codebase:
+  - Reviewed with the ECC `code-reviewer` (recruitment), `python-reviewer` (HR core), `react-reviewer` and `silent-failure-hunter` agents. Every finding was verified before fixing. Context7 was used for PyMuPDF (`import pymupdf`, `FileDataError`) and MongoDB partial indexes (`$type`, not `$exists`, which matches null).
+  - Backend: application processing failures are recorded as `failed` with a retry hint instead of being left `processing`; SMTP connect and login failures raise `EmailNotSent` (safe to retry, `delivery_failure_type: not_sent`) while failures during sending stay ambiguous; newlines in email subjects and recipients are blocked; damaged resumes give a readable error; reschedules save the interview before invalidating the old meeting; working hours ending at 24:00 work; the interview round index migrates to a `$type` filter; `open_jobs` counts published jobs; job PATCH is partial; the recruitment agent's search filters in the database before the limit; mandatory skills match whole words; failed scheduler jobs record `last_error` and retry in 5 minutes; signup removes the new user if linking the employee fails; exiting disables the login first; failed refreshes of later payroll drafts are logged.
+  - HR core: finalized payroll months are locked (see Attendance rules); the `relieved` status; status-only corrections keep the punches; a numeric UAN is accepted; months must be 1900–2099; offer letters and contracts are admin-only documents.
+  - Frontend: a 401 on a signed-in request signs the person out everywhere (`hrms:session-expired`); validation errors (422 lists) show as readable text; the notification bell stops reconnecting after the server refuses the session (1008); the attendance correction form keeps the saved values; switching month no longer shows the previous month's calendar; default dates use IST (`todayIst()`); the employee page resets its forms when another employee opens; changing an interview's application clears its round; the "On leave" card matches its filter; round ids work outside secure contexts; the resume download no longer revokes its URL too early; the leave quota input refreshes after a save.
+  - Tests: backend 206, frontend 35.
 
 - **2026-12-05:** Phase 2 agent core (feature 11):
   - HR assistant: tool registry, proposals with confirmation, supervisor (rules + LLM tool calling), conversations and traces, sweep job, chat UI for employees and HR.

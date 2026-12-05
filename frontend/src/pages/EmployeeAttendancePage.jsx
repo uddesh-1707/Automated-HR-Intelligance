@@ -22,6 +22,7 @@ export default function EmployeeAttendancePage() {
 
   const load = useCallback(() => {
     setError("");
+    setData(null);  // never show the previous month's calendar under the new month's title
     apiRequest(`/attendance/employees/${employeeId}?month=${month}`).then(setData).catch(err => setError(err.message));
   }, [employeeId, month]);
   useEffect(() => { load(); setSelected(null); }, [load]);
@@ -41,8 +42,8 @@ export default function EmployeeAttendancePage() {
       if (correction.status) body.status = correction.status;
       const updated = await apiRequest(`/attendance/employees/${employeeId}/days/${selected.date}`, { method: "PUT", body });
       setData(updated);
-      setSelected(updated.days.find(day => day.date === selected.date) || null);
-      setCorrection(EMPTY_CORRECTION);
+      const updatedDay = updated.days.find(day => day.date === selected.date);
+      if (updatedDay) selectDay(updatedDay); else { setSelected(null); setCorrection(EMPTY_CORRECTION); }
       toast.success(`Attendance for ${formatDate(selected.date)} corrected.`);
     } catch (err) {
       toast.error(err.message);

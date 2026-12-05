@@ -940,3 +940,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .agent-action-error { display: block; color: #ff8a8a; }
 .agent-input { display: flex; gap: 8px; }
 .agent-input input { flex: 1; }
+
+/* Attendance: relieved (exit recorded, paid notice period) */
+.att-relieved { background: #13202a; }
+.att-relieved b { color: var(--muted); }

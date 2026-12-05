@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { todayIst } from "../services/attendanceOptions";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -27,9 +28,9 @@ export function formatDateKey(key) {
  * `value` is `{ start, end }` as YYYY-MM-DD strings; `end` may be null while the range is being chosen.
  */
 export default function DateRangeCalendar({ value, onChange, maxDays = 30 }) {
-  const today = toDateKey(new Date());
+  const today = todayIst();  // the business runs on IST, not the browser's zone
   const [month, setMonth] = useState(() => {
-    const base = value.start ? fromDateKey(value.start) : new Date();
+    const base = fromDateKey(value.start || todayIst());
     return new Date(base.getFullYear(), base.getMonth(), 1);
   });
   const lastAllowed = value.start && !value.end ? addDays(value.start, maxDays - 1) : null;

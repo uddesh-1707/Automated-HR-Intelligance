@@ -81,7 +81,7 @@ function DailyRegister({ departments }) {
   const metrics = [
     ["In today", (counts.present || 0) + (counts.checked_in || 0) + (counts.incomplete || 0), `${counts.checked_in || 0} still checked in`, "♙", "green", ""],
     ["Late arrivals", counts.late || 0, "After the start time", "◷", "amber", "late"],
-    ["On leave", (counts.on_leave || 0) + (counts.half_day_leave || 0), `${counts.half_day || 0} worked a half day`, "◐", "violet", "on_leave"],
+    ["On leave", counts.on_leave || 0, `${counts.half_day_leave || 0} on half-day leave · ${counts.half_day || 0} worked a half day`, "◐", "violet", "on_leave"],
     [isToday ? "Not checked in" : "Absent", isToday ? counts.not_checked_in || 0 : counts.absent || 0, isToday ? "No check-in yet today" : "No attendance recorded", "○", "blue", isToday ? "not_checked_in" : "absent"]
   ];
 

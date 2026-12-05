@@ -1,4 +1,18 @@
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8000/api/v1";
+export const SESSION_EXPIRED_EVENT = "hrms:session-expired";
+
+/** Readable text from a FastAPI error body: a string detail, or a list of validation errors. */
+export function errorMessage(body) {
+  if (typeof body?.detail === "string") return body.detail;
+  if (Array.isArray(body?.detail) && body.detail.length) {
+    return body.detail.map(item => {
+      const field = (item.loc || []).filter(part => part !== "body" && part !== "query").join(".");
+      const text = String(item.msg || "Invalid value").replace(/^Value error, /, "");
+      return field ? `${field}: ${text}` : text;
+    }).join("; ");
+  }
+  return "The request could not be completed.";
+}
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -25,8 +39,12 @@ export async function apiRequest(path, options = {}) {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const message = typeof body.detail === "string" ? body.detail : "The request could not be completed.";
-    throw new ApiError(message, response.status);
+    if (response.status === 401 && token && !path.startsWith("/auth/")) {
+      // The session ended (token expired or account disabled): sign out everywhere instead of failing page by page.
+      clearAccessToken();
+      window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+    }
+    throw new ApiError(errorMessage(body), response.status);
   }
   if (options.responseType === "blob") return response.blob();
   if (response.status === 204) return null;

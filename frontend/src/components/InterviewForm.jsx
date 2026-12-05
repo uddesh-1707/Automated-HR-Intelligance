@@ -43,6 +43,11 @@ export default function InterviewForm({ applications, initial, onSubmit, onCance
       }));
       return;
     }
+    if (name === "application_id") {
+      // A round belongs to one job: a round chosen for another application must not be sent with this one
+      setForm(current => ({ ...current, application_id: value, round_id: "", round_name: "" }));
+      return;
+    }
     setForm(current => ({ ...current, [name]: value }));
   }
   function submit(event) {

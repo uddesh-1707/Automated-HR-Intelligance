@@ -10,7 +10,8 @@ export const DAY_STATUS = {
   upcoming: { label: "Upcoming", short: "" },
   not_employed: { label: "Not employed", short: "" },
   on_leave: { label: "On leave", short: "L" },
-  half_day_leave: { label: "Half-day leave", short: "½L" }
+  half_day_leave: { label: "Half-day leave", short: "½L" },
+  relieved: { label: "Relieved (paid notice)", short: "N" }
 };
 
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
