@@ -1,11 +1,14 @@
+import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import NotificationBell from "./NotificationBell";
+import AgentChat from "./AgentChat";
 
 /** Shell for employee self-service. It has no HR navigation and makes no HR API calls. */
 export default function EmployeeLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [assistantOpen, setAssistantOpen] = useState(false);
 
   function signOut() {
     logout();
@@ -32,6 +35,18 @@ export default function EmployeeLayout() {
         <header className="topbar"><span className="breadcrumb">Self-service <i>/</i> {user?.email}</span><div className="topbar-user"><NotificationBell /></div></header>
         <div className="page-content"><Outlet /></div>
       </main>
+      <div className="assistant-widget" role="complementary" aria-label="HR assistant launcher">
+        {assistantOpen && <AgentChat floating onClose={() => setAssistantOpen(false)} />}
+        <button
+          type="button"
+          className={`assistant-launcher${assistantOpen ? " assistant-launcher-open" : ""}`}
+          aria-label={assistantOpen ? "Close HR assistant" : "Open HR assistant"}
+          aria-expanded={assistantOpen}
+          onClick={() => setAssistantOpen(open => !open)}
+        >
+          {assistantOpen ? <span aria-hidden="true">×</span> : <span className="assistant-launcher-symbol" aria-hidden="true">✦</span>}
+        </button>
+      </div>
     </div>
   );
 }

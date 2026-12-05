@@ -33,6 +33,9 @@ POLICY_ACKNOWLEDGEMENTS = "policy_acknowledgements"
 HR_INVITES = "hr_invites"
 NOTIFICATIONS = "notifications"
 SCHEDULER_JOBS = "scheduler_jobs"
+AGENT_CONVERSATIONS = "agent_conversations"
+AGENT_RUNS = "agent_runs"
+AGENT_ACTIONS = "agent_actions"
 
 
 def new_id() -> str:
@@ -108,3 +111,8 @@ def create_indexes(db: Database) -> None:
     db[NOTIFICATIONS].create_index([("user_id", 1), ("created_at", -1)])
     db[NOTIFICATIONS].create_index([("user_id", 1), ("read_at", 1)])
     db[NOTIFICATIONS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # keep 90 days
+    db[AGENT_CONVERSATIONS].create_index([("user_id", 1), ("updated_at", -1)])
+    db[AGENT_RUNS].create_index([("user_id", 1), ("created_at", -1)])
+    db[AGENT_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # traces kept 90 days
+    db[AGENT_ACTIONS].create_index([("user_id", 1), ("status", 1), ("created_at", -1)])
+    db[AGENT_ACTIONS].create_index([("status", 1), ("expires_at", 1)])

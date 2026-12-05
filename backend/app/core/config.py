@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     hr_invite_expiry_days: int = Field(default=7, ge=1, le=30)
     # Background jobs (stuck-record cleanup, document expiry reminders). Turn off for one-off scripts or extra workers.
     scheduler_enabled: bool = True
+    agent_chat_enabled: bool = True  # the HR assistant (/agent); sends HR data to the LLM provider when one is configured
     evaluation_allow_before_start: bool = False
     meeting_provider: str = "none"  # none | zoom | webhook
     meeting_link_expiry_hours: int = Field(default=24, ge=1, le=720)

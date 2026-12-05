@@ -13,6 +13,7 @@ import EvaluationPage from "./pages/EvaluationPage";
 import EmployeesPage from "./pages/EmployeesPage";
 import EmployeeDetailPage from "./pages/EmployeeDetailPage";
 import EmployeeLayout from "./components/EmployeeLayout";
+import AssistantPage from "./pages/AssistantPage";
 import MyProfilePage from "./pages/MyProfilePage";
 import MyAttendancePage from "./pages/MyAttendancePage";
 import AttendancePage from "./pages/AttendancePage";
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="attendance/:employeeId" element={<EmployeeAttendancePage />} />
           <Route path="leave" element={<LeavePage />} />
           <Route path="documents" element={<DocumentsPage />} />
+          <Route path="assistant" element={<AssistantPage />} />
           {user?.role === "admin" && <Route path="payroll" element={<PayrollPage />} />}
           {user?.role === "admin" && <Route path="team" element={<TeamAccessPage />} />}
           <Route path="google-forms" element={<GoogleSetupPage />} />

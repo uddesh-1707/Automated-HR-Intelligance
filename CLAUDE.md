@@ -112,7 +112,7 @@ Never create test accounts in the real `peopleflow` database.
 | 8 | Document management | **Done.** Employee documents with types, verification (pending/verified/rejected), versions, archive and expiry dates; sensitive types (ID, PAN, bank) admin-only on the HR side. Company policies with employee acknowledgements. Files are on local disk (`DOCUMENT_STORAGE_DIR`), not cloud storage yet; no expiry reminders yet. | `api/v1/documents.py`, `services/documents.py`, `api/v1/self_service.py`, `pages/DocumentsPage.jsx`, `components/EmployeeDocumentsPanel.jsx`, `components/DocumentWidgets.jsx` |
 | 9 | HR dashboard and analytics | Partial (recruitment dashboard; `/employees/summary`) | `DashboardPage.jsx` |
 | 10 | AI resume screening | Done (parsing, semantic matching, shortlisting) | `services/resume_parser.py`, `semantic_matching.py` |
-| 11 | AI HR chatbot / multi-agent | Recruitment assistant only. Supervisor and other agents not started. | `services/recruitment_agent.py` |
+| 11 | AI HR chatbot / multi-agent | **Agent core done.** HR assistant (supervisor) for every role: role-filtered tools over existing services (leave, attendance, people, documents, payslips, notifications), writes only as proposals the person confirms, rules path without an LLM and tool calling with one, conversations and run traces. Recruitment assistant separate and unchanged. Next: specialist agents, policy RAG. | `services/agent/`, `api/v1/agent.py`, `components/AgentChat.jsx`, `pages/AssistantPage.jsx`, `services/recruitment_agent.py` |
 
 ## Known open issues (fix when touching nearby code)
 
@@ -178,7 +178,21 @@ Never create test accounts in the real `peopleflow` database.
   - `reset_stuck_records` (every 5 min): emails left in `sending` for 15+ minutes become `unknown` (never `sent`, never retried automatically, as for an ambiguous SMTP failure). Plan confirmations left in `confirming` for 2+ hours become `failed` (a long confirmation is never cut short); HR prepares the plan again (people already booked are skipped). Both are audited.
   - `document_expiry_reminders` (every 6 h): see above. A document's `expiry_reminder_for` records the date it was reminded for.
 
+## HR assistant (agent core, reference)
+
+- **Endpoints** (`/agent`, `CurrentUser`: every role, each tool declares its roles): `POST /chat {message, conversation_id?}`, `GET /conversations`, `GET /conversations/{id}` (own only, 404 otherwise), `GET /actions?status=`, `POST /actions/{id}/confirm`, `POST /actions/{id}/cancel`. `AGENT_CHAT_ENABLED=false` turns chat off (503).
+- **Tools** (`services/agent/tools.py`): each wraps an existing service function, has a Pydantic args model with `extra="forbid"`, and never takes an employee or user id: identity is the signed-in user. Roles are checked when tools are offered and again when they run. No salary, bank or identity data in any tool result (replies can reach an external LLM).
+- **Writes** (`actions.py`): a write tool only stores a proposal in `agent_actions` (expires after 30 minutes) with a readable summary. Only the proposer can confirm; confirm claims it atomically (`proposed` → `executing`), re-reads the account (disabled or role changed → refused), re-validates the stored args and runs the same service function once. Audited as `agent_action_executed` / `agent_action_failed` (field names only). The `agent_actions_sweep` job expires old proposals and fails ones stuck in `executing` (never retried).
+- **Supervisor** (`supervisor.py`): routes by keywords; follow-ups keep the conversation's domain. With no LLM it answers with rules (dates like `2026-12-10`, `12 Dec`, `tomorrow`; types by code or name). With an LLM it uses tool calling (4 rounds max, one change per turn, tool results marked as data); on provider errors it falls back to rules. Recruitment questions are pointed to the Recruitment assistant.
+- **Storage:** `agent_conversations` (text only, last 100 messages), `agent_runs` (tool names, status and timings, no results; 90-day TTL).
+- **UI:** floating ✦ launcher in `EmployeeLayout`; HR page `/assistant` (nav "HR assistant"). Action cards with Confirm / Cancel.
+
 ## Changelog
+
+- **2026-12-05:** Phase 2 agent core (feature 11):
+  - HR assistant: tool registry, proposals with confirmation, supervisor (rules + LLM tool calling), conversations and traces, sweep job, chat UI for employees and HR.
+  - Designed with the ECC `code-architect` agent; Context7 not needed (no new library APIs). End-to-end HTTP smoke test 21/21 against a throwaway database.
+  - Tests: backend 185, frontend 31.
 
 - **2026-12-05:** Phase 1 platform foundations:
   - In-app notifications with a bell in both layouts (HR and employee), live push over an authenticated WebSocket, and polling as a fallback.

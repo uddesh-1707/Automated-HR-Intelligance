@@ -164,7 +164,14 @@ class Job:
 JOBS = (
     Job("reset_stuck_records", timedelta(minutes=5), reset_stuck_records),
     Job("document_expiry_reminders", timedelta(hours=6), send_document_expiry_reminders),
+    Job("agent_actions_sweep", timedelta(minutes=5), lambda db: _sweep_agent_actions(db)),
 )
+
+
+def _sweep_agent_actions(db: Database) -> dict[str, int]:
+    from app.services.agent.actions import sweep_actions  # imported lazily: the agent package pulls in many services
+
+    return sweep_actions(db)
 
 
 def claim(db: Database, job: Job, now: datetime | None = None) -> bool:

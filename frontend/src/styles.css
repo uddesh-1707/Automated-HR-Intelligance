@@ -920,3 +920,23 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .notification-list button.unread b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; vertical-align: middle; background: var(--purple); }
 .notification-list span { font-size: 0.85rem; opacity: 0.85; }
 .notification-list small { opacity: 0.6; }
+
+/* Agent chat (HR assistant) */
+.agent-chat { display: flex; flex-direction: column; gap: 12px; }
+.agent-chat:not(.assistant-floating-panel) { max-width: 860px; min-height: 520px; }
+.agent-chat-tools { display: flex; align-items: center; gap: 8px; }
+.agent-messages { flex: 1; min-height: 180px; max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.assistant-floating-panel .agent-messages { max-height: none; }
+.agent-message { display: flex; flex-direction: column; gap: 8px; }
+.agent-message-user { align-items: flex-end; }
+.agent-bubble { max-width: 88%; padding: 10px 13px; border-radius: 12px; white-space: pre-wrap; line-height: 1.45; background: #1d2638; border: 1px solid #2b3549; }
+.agent-message-user .agent-bubble { background: #3a3391; border-color: #5145c7; }
+.agent-action { max-width: 88%; padding: 12px 14px; border-radius: 12px; border: 1px solid #5145c7; background: #191f33; }
+.agent-action p { margin: 6px 0 10px; }
+.agent-action .form-actions { justify-content: flex-end; }
+.agent-action-executed { border-color: #2f8f5b; }
+.agent-action-cancelled, .agent-action-expired { opacity: .7; border-color: #2b3549; }
+.agent-action-failed { border-color: #b94a4a; }
+.agent-action-error { display: block; color: #ff8a8a; }
+.agent-input { display: flex; gap: 8px; }
+.agent-input input { flex: 1; }

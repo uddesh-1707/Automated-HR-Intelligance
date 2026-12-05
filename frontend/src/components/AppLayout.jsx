@@ -46,6 +46,7 @@ export default function AppLayout() {
           <NavLink to="/attendance"><span>◴</span> Attendance</NavLink>
           <NavLink to="/leave"><span>☂</span> Leave</NavLink>
           <NavLink to="/documents"><span>▤</span> Documents</NavLink>
+          <NavLink to="/assistant"><span>✧</span> HR assistant</NavLink>
           {user?.role === "admin" && <NavLink to="/payroll"><span>₹</span> Payroll</NavLink>}
           {user?.role === "admin" && <NavLink to="/team"><span>✉</span> Team access</NavLink>}
         </nav>
