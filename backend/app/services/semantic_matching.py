@@ -1,6 +1,5 @@
 import logging
 import re
-import time
 from typing import Protocol
 
 from app.core.config import settings
@@ -259,16 +258,15 @@ def calculate_ats_result(
         }
     overall = round(sum(item["weighted_score"] for item in criterion_scores.values()), 1)
 
-    resume_lower = resume_text.casefold()
-    from app.services.skills import find_skill
 
     mandatory = [
         {
             "criterion": criterion,
-            "status": "verified" if (criterion.casefold() in resume_lower or find_skill(resume_text, criterion)) else "not_verified",
+            # Word-boundary match only: a plain substring test let "Go" match "Google" and "Java" match "JavaScript".
+            "status": "verified" if find_skill(resume_text, criterion) else "not_verified",
             "note": (
                 "Supporting text (including accepted synonyms or abbreviations) was found in the resume."
-                if (criterion.casefold() in resume_lower or find_skill(resume_text, criterion))
+                if find_skill(resume_text, criterion)
                 else "No supporting text was found; this is missing evidence, not proof the requirement is unmet. HR review is required."
             ),
         }

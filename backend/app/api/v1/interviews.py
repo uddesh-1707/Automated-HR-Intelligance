@@ -1,4 +1,3 @@
-import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -308,13 +307,18 @@ def update_interview(
         if override:
             interview["progression_override_id"] = override["_id"]
     rescheduled = existing.get("status") == "scheduled" and data.status == "scheduled" and schedule_changed
+    meeting_reset = {"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None}
+    if rescheduled:
+        interview.update(meeting_reset)
+    db[INTERVIEWS].update_one({"_id": interview_id}, {"$set": interview})
     if data.status == "cancelled" or rescheduled:
+        # Saved first: retiring the old meeting and evaluation links only after the change is stored means a failed
+        # save never leaves a scheduled interview with dead links.
         reason = "cancelled" if data.status == "cancelled" else "rescheduled"
         invalidate_meeting(db, existing, reason)
         revoke_tokens(db, interview_id, reason)
         if rescheduled:
-            interview.update({"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None})
-    db[INTERVIEWS].update_one({"_id": interview_id}, {"$set": interview})
+            db[INTERVIEWS].update_one({"_id": interview_id}, {"$set": meeting_reset})
     sync_pipeline_from_interview(db, db[INTERVIEWS].find_one({"_id": interview_id}), user["_id"])
     if rescheduled and data.round_id:
         _notify_scheduled(db, db[INTERVIEWS].find_one({"_id": interview_id}), user["_id"])

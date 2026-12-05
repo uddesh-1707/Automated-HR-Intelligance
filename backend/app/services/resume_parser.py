@@ -1,10 +1,8 @@
 import re
 from pathlib import Path
-from zipfile import BadZipFile
 
 from docx import Document
-from docx.opc.exceptions import PackageNotFoundError
-import fitz
+import pymupdf
 
 
 EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
@@ -50,7 +48,7 @@ def extract_text(filename: str, content: bytes) -> str:
         if extension == ".txt":
             text = content.decode("utf-8-sig", errors="strict")
         elif extension == ".pdf":
-            with fitz.open(stream=content, filetype="pdf") as document:
+            with pymupdf.open(stream=content, filetype="pdf") as document:
                 if document.needs_pass:
                     raise ValueError("The PDF is password protected.")
                 text = "\n".join(page.get_text("text", sort=True) for page in document)
@@ -62,8 +60,12 @@ def extract_text(filename: str, content: bytes) -> str:
             text = _docx_text(Document(BytesIO(content)))
         else:
             raise ValueError("Unsupported resume format. Upload a PDF, DOCX, or TXT file.")
-    except (fitz.FileDataError, RuntimeError, BadZipFile, PackageNotFoundError, UnicodeDecodeError, KeyError):
-        raise ValueError("The resume is unreadable or damaged.")
+    except UnicodeDecodeError as exc:  # a ValueError subclass, but its message isn't readable for HR
+        raise ValueError("The resume is unreadable or damaged.") from exc
+    except ValueError:
+        raise
+    except Exception as exc:  # damaged PDF/DOCX/TXT (e.g. malformed DOCX XML raises lxml's XMLSyntaxError)
+        raise ValueError("The resume is unreadable or damaged.") from exc
 
     if not text.strip():
         raise ValueError("The resume does not contain readable text.")

@@ -59,10 +59,16 @@ def create_indexes(db: Database) -> None:
     db[APPLICATIONS].create_index([("processing_status", 1), ("updated_at", 1)])
     db[INTERVIEWS].create_index("application_id")
     db[INTERVIEWS].create_index([("status", 1), ("starts_at", 1)])
+    # One interview per application and configured round. "$exists" would also match round_id: null (manual
+    # interviews), so only string round ids are covered. An older index with the "$exists" filter is replaced.
+    round_filter = {"round_id": {"$type": "string"}}
+    existing = db[INTERVIEWS].index_information().get("uq_application_interview_round")
+    if existing and existing.get("partialFilterExpression") != round_filter:
+        db[INTERVIEWS].drop_index("uq_application_interview_round")
     db[INTERVIEWS].create_index(
         [("application_id", 1), ("round_id", 1)],
         unique=True,
-        partialFilterExpression={"round_id": {"$exists": True}},
+        partialFilterExpression=round_filter,
         name="uq_application_interview_round",
     )
     db[INTERVIEW_PLANS].create_index([("status", 1), ("created_at", -1)])

@@ -19,7 +19,7 @@ from app.schemas.attendance import (
 from app.services import attendance as service
 
 router = APIRouter()
-MONTH = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM; defaults to the current month (IST)")
+MONTH = Query(default=None, pattern=r"^(19|20)\d{2}-(0[1-9]|1[0-2])$", description="YYYY-MM; defaults to the current month (IST)")
 DAY_STATUSES = "^(present|half_day|absent|checked_in|incomplete|not_checked_in|weekly_off|holiday|on_leave|half_day_leave|late)$"
 
 

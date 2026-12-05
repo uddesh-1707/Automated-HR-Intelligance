@@ -154,6 +154,9 @@ def send_document_expiry_reminders(db: Database, today: date | None = None) -> i
 
 # --- Scheduling ----------------------------------------------------------------------------------
 
+FAILED_JOB_RETRY = timedelta(minutes=5)
+
+
 @dataclass(frozen=True)
 class Job:
     name: str
@@ -200,9 +203,17 @@ def run_due_jobs(db: Database, jobs: tuple[Job, ...] = JOBS) -> list[str]:
         try:
             result = job.run(db)
             db[SCHEDULER_JOBS].update_one({"_id": job.name}, {"$set": {"last_status": "ok", "last_result": str(result)[:200], "last_finished_at": _now()}})
-        except Exception:  # noqa: BLE001 - one failing job must not stop the others or the loop
+        except Exception as exc:  # noqa: BLE001 - one failing job must not stop the others or the loop
             logger.exception("Scheduled job %s failed", job.name)
-            db[SCHEDULER_JOBS].update_one({"_id": job.name}, {"$set": {"last_status": "failed", "last_finished_at": _now()}})
+            finished = _now()
+            try:
+                # Record why, and try again sooner than a full period (jobs are idempotent).
+                db[SCHEDULER_JOBS].update_one({"_id": job.name}, {"$set": {
+                    "last_status": "failed", "last_error": f"{type(exc).__name__}: {exc}"[:300], "last_finished_at": finished,
+                    "next_run_at": finished + min(job.every, FAILED_JOB_RETRY),
+                }})
+            except Exception:  # noqa: BLE001 - the database itself may be down; the next tick tries again
+                logger.exception("Could not record the failure of scheduled job %s", job.name)
         ran.append(job.name)
     return ran
 

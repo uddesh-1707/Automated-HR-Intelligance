@@ -1,4 +1,5 @@
 import smtplib
+import socket
 from email.message import EmailMessage
 
 from app.core.config import settings
@@ -16,6 +17,10 @@ class EmailDeliveryRejected(EmailDeliveryError):
     pass
 
 
+class EmailNotSent(EmailDeliveryError):
+    """Failed before the message was handed over (connection, TLS or login): nothing was sent, so a retry is safe."""
+
+
 def send_email(
     *,
     recipient: str,
@@ -27,6 +32,11 @@ def send_email(
     if not settings.smtp_host or not settings.smtp_from_email:
         raise EmailNotConfigured("Email sending is disabled. Configure SMTP_HOST and SMTP_FROM_EMAIL.")
     message = EmailMessage()
+    # Header values can't contain line breaks (an applicant's name goes into subjects). Collapse them instead of
+    # failing mid-send, which also rules out header injection.
+    subject = " ".join(subject.split())
+    if any(ch in recipient for ch in "\r\n"):
+        raise EmailNotSent("The recipient address is invalid, so nothing was sent.")
     message["Subject"] = subject
     message["From"] = settings.smtp_from_email
     message["To"] = recipient
@@ -38,14 +48,23 @@ def send_email(
 
     try:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
-            smtp.ehlo()
-            if settings.smtp_starttls:
-                smtp.starttls()
+            try:
                 smtp.ehlo()
-            if settings.smtp_username:
-                smtp.login(settings.smtp_username, settings.smtp_password or "")
+                if settings.smtp_starttls:
+                    smtp.starttls()
+                    smtp.ehlo()
+                if settings.smtp_username:
+                    smtp.login(settings.smtp_username, settings.smtp_password or "")
+            except (smtplib.SMTPException, OSError) as exc:
+                raise EmailNotSent("Could not connect or sign in to the email server, so nothing was sent.") from exc
             refused = smtp.send_message(message)
+    except EmailDeliveryError:
+        raise
+    except smtplib.SMTPConnectError as exc:
+        raise EmailNotSent("Could not connect to the email server, so nothing was sent.") from exc
     except (smtplib.SMTPException, OSError) as exc:
+        if isinstance(exc, (ConnectionRefusedError, socket.gaierror)):
+            raise EmailNotSent("Could not reach the email server, so nothing was sent.") from exc
         raise EmailDeliveryError("The SMTP provider did not confirm the delivery outcome.") from exc
     if refused:
         raise EmailDeliveryRejected("The SMTP provider rejected the recipient.")

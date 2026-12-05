@@ -39,7 +39,7 @@ from app.schemas.leave import (
     LeaveTypeUpdate,
     WorkingDaysQuote,
 )
-from app.services.attendance import get_settings, holiday_map, leave_portions, today_ist
+from app.services.attendance import ensure_month_open, get_settings, holiday_map, leave_portions, today_ist
 from app.services.employees import CURRENT_STATUSES, own_employee_record
 
 HR_ROLES = ("admin", "recruiter")
@@ -293,6 +293,15 @@ def quote(db: Database, user: dict, leave_type_id: str, start: date, end: date, 
     return WorkingDaysQuote(days=days, skipped=skipped)
 
 
+def _months(start: str, end: str) -> list[str]:
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    months, current = [], first.replace(day=1)
+    while current <= last:
+        months.append(current.isoformat()[:7])
+        current = (current + timedelta(days=32)).replace(day=1)
+    return months
+
+
 def apply(db: Database, user: dict, data: LeaveApply) -> LeaveRequestRead:
     employee = own_employee_record(db, user)
     if employee["status"] not in CURRENT_STATUSES:
@@ -303,6 +312,7 @@ def apply(db: Database, user: dict, data: LeaveApply) -> LeaveRequestRead:
     days, _, portions = _count_days(db, leave_type, start, end, data.half_day)
     if days == 0:
         raise HTTPException(status_code=422, detail="Those dates are all weekly offs or holidays, so no leave is needed.")
+    ensure_month_open(db, _months(start, end))
     clash = db[LEAVE_REQUESTS].find_one({
         "employee_id": employee["_id"], "status": {"$in": list(OPEN_STATUSES)}, "start_date": {"$lte": end}, "end_date": {"$gte": start},
     })
@@ -407,6 +417,7 @@ def decide(db: Database, request_id: str, data: LeaveDecision, user: dict) -> Le
         if employee["status"] not in CURRENT_STATUSES:
             raise HTTPException(status_code=409, detail="This person has left the company, so the leave can't be approved.")
         leave_type = _type_or_404(db, request["leave_type_id"])
+        ensure_month_open(db, _months(request["start_date"], request["end_date"]))
         balance = _balances(db, employee, request["year"], [leave_type])[0]
         if balance.available is not None and balance.available < 0:  # pending days (this one included) are already deducted
             raise HTTPException(status_code=422, detail=f"Approving would exceed the {leave_type['name']} balance. Adjust the balance first.")
@@ -434,6 +445,8 @@ def cancel(db: Database, request_id: str, data: LeaveCancel, user: dict) -> Leav
     reason = (data.reason or "").strip() or None
     if _is_hr(user) and request["status"] == "approved" and not reason:
         raise HTTPException(status_code=422, detail="Please give a reason for cancelling approved leave.")
+    if request["status"] == "approved":  # pending leave never affected pay
+        ensure_month_open(db, _months(request["start_date"], request["end_date"]))
     result = db[LEAVE_REQUESTS].update_one(
         {"_id": request_id, "status": request["status"]},
         {"$set": {"status": "cancelled", "cancelled_by": user["_id"], "cancelled_at": _now(), "cancel_reason": reason, "updated_at": _now()}},

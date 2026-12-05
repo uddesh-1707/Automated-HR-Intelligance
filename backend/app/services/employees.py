@@ -9,7 +9,7 @@ Dates are stored as ISO strings (YYYY-MM-DD) because MongoDB has no date-only ty
 """
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from pymongo import ReturnDocument
@@ -35,6 +35,7 @@ TRACKED_FIELDS = (
     "employment_type", "work_location", "date_of_joining", "status", "compensation",
 )
 CURRENT_STATUSES = ("active", "on_notice")
+IST = timezone(timedelta(hours=5, minutes=30))
 DATE_FIELDS = ("date_of_joining", "date_of_exit")
 
 
@@ -356,17 +357,20 @@ def exit_employee(db: Database, employee_id: str, data: EmployeeExit, user: dict
             detail=f"{reports} current employee{'s' if reports != 1 else ''} report to this person. Assign a new manager first.",
         )
     reason = data.reason.strip()
+    # Disable the login first: if the next write fails, the worst case is a blocked login for someone still listed as
+    # current (HR retries the exit), never an exited person who can still sign in.
+    db[USERS].update_many({"employee_id": employee_id}, {"$set": {"disabled": True}})
     db[EMPLOYEES].update_one(
         {"_id": employee_id},
-        {"$set": {"status": "exited", "date_of_exit": data.date_of_exit.isoformat(), "exit_reason": reason, "updated_at": _now()}},
+        {"$set": {"status": "exited", "date_of_exit": data.date_of_exit.isoformat(), "exit_reason": reason, "updated_at": _now(),
+                  # Login stops today; days from here to a later exit date are paid notice, never absence (attendance).
+                  "exit_recorded_on": _now().astimezone(IST).date().isoformat()}},
     )
     db[EMPLOYEE_HISTORY].insert_one({
         "_id": new_id(), "employee_id": employee_id, "field": "status",
         "previous_value": existing["status"], "new_value": f"exited on {data.date_of_exit.isoformat()}",
         "changed_by": user["_id"], "created_at": _now(),
     })
-    # A person who has left must no longer be able to sign in to self-service.
-    db[USERS].update_many({"employee_id": employee_id}, {"$set": {"disabled": True}})
     _audit(db, "employee_exited", employee_id, user, date_of_exit=data.date_of_exit.isoformat())
     return get_employee(db, employee_id, user)
 

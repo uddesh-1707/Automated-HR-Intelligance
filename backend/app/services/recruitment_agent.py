@@ -8,7 +8,6 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 from fastapi import HTTPException
 
-from app.core.config import settings
 from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEW_PLANS, JOBS, new_id
 from app.schemas import InterviewSchedulePlanRequest
 from app.services import agent_tools
@@ -239,17 +238,18 @@ def _search_applications(db: Database, args: dict, context_job_id: str | None) -
         query["job_id"] = job_id
     if args.get("stage"):
         query["stage"] = args["stage"]
+    if phrase and not resolved_from_query:
+        # Filter in the database, before the limit: filtering the top N afterwards missed lower-ranked matches.
+        pattern = {"$regex": re.escape(phrase), "$options": "i"}
+        candidate_ids = [c["_id"] for c in db[CANDIDATES].find({"name": pattern}, {"_id": 1}).limit(500)]
+        job_ids = [j["_id"] for j in db[JOBS].find({"title": pattern}, {"_id": 1}).limit(500)]
+        query["$or"] = [{"candidate_id": {"$in": candidate_ids}}, {"job_id": {"$in": job_ids}}, {"stage": pattern}]
     cursor = db[APPLICATIONS].find(query).sort([("ats_score", -1), ("applied_at", -1)]).limit(args.get("limit", 10))
     results = []
     for application in cursor:
         summary = _application_summary(db, application)
-        if summary is None:
-            continue
-        if phrase and not resolved_from_query and phrase.casefold() not in (
-            summary["candidate_name"] + " " + summary["job_title"] + " " + str(summary["stage"] or "")
-        ).casefold():
-            continue
-        results.append(summary)
+        if summary is not None:
+            results.append(summary)
     return {"count": len(results), "results": results}
 
 

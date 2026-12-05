@@ -10,7 +10,13 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.config import settings
 from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, JOBS, new_id
-from app.services.email_notifications import EmailNotConfigured, send_email
+from app.services.email_notifications import (
+    EmailDeliveryError,
+    EmailDeliveryRejected,
+    EmailNotConfigured,
+    EmailNotSent,
+    send_email,
+)
 from app.services.resume_parser import extract_text, parse_resume
 from app.services.semantic_matching import (
     MatchingNotConfigured,
@@ -63,11 +69,20 @@ def send_application_confirmation(db: Database, application_id: str) -> None:
         )
     except EmailNotConfigured:
         db[EMAIL_LOGS].update_one({"_id": log["_id"]}, {"$set": {"delivery_status": "not_configured"}})
+    except EmailNotSent as exc:
+        db[EMAIL_LOGS].update_one({"_id": log["_id"]}, {"$set": {"delivery_status": "not_sent", "error_message": str(exc)}})
+    except EmailDeliveryRejected as exc:
+        db[EMAIL_LOGS].update_one({"_id": log["_id"]}, {"$set": {
+            "delivery_status": "failed", "delivery_failure_type": "explicit_rejection", "error_message": str(exc)}})
+    except EmailDeliveryError as exc:  # the server may have accepted it: never report this as a plain failure
+        logger.warning("Application confirmation outcome unknown for application %s", application_id)
+        db[EMAIL_LOGS].update_one({"_id": log["_id"]}, {"$set": {
+            "delivery_status": "unknown", "delivery_failure_type": "unknown", "error_message": str(exc)}})
     except Exception as exc:
         logger.exception("Application confirmation email failed for application %s (%s)", application_id, type(exc).__name__)
         db[EMAIL_LOGS].update_one(
             {"_id": log["_id"]},
-            {"$set": {"delivery_status": "failed", "error_message": "SMTP delivery failed."}},
+            {"$set": {"delivery_status": "failed", "error_message": "Sending the confirmation failed unexpectedly."}},
         )
     else:
         db[EMAIL_LOGS].update_one(
@@ -92,14 +107,42 @@ def _store_assessment(db: Database, application: dict, parsed: dict, text: str) 
         )
     except Exception:
         logger.exception("Shortlisting assessment failed for application %s", application["_id"])
+        try:  # leave a visible trace so HR can tell "failed" from "not assessed yet"
+            db[APPLICATIONS].update_one(
+                {"_id": application["_id"]},
+                {"$set": {"assessment_status": "failed", "assessment_error": "The shortlisting assessment could not be completed."}},
+            )
+        except Exception:
+            logger.exception("Could not record the assessment failure for application %s", application["_id"])
 
 
 def process_application(db: Database, application_id: str) -> None:
+    """Background task. Any unexpected error marks the application failed (HR can reprocess) instead of leaving it
+    stuck in "processing" with nothing but a log line."""
+    try:
+        _process_application(db, application_id)
+    except Exception:
+        logger.exception("Processing failed unexpectedly for application %s", application_id)
+        try:
+            db[APPLICATIONS].update_one(
+                {"_id": application_id, "processing_status": {"$ne": "completed"}},
+                {"$set": {"processing_status": "failed",
+                          "processing_error": "Processing stopped because of an unexpected error. HR can retry processing.",
+                          "updated_at": datetime.now(timezone.utc)}},
+            )
+        except Exception:
+            logger.exception("Could not record the processing failure for application %s", application_id)
+
+
+def _process_application(db: Database, application_id: str) -> None:
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
         logger.warning("Skipped processing for unknown application %s", application_id)
         return
-    send_application_confirmation(db, application_id)
+    try:
+        send_application_confirmation(db, application_id)
+    except Exception:  # the confirmation email must never block resume processing
+        logger.exception("Could not send the application confirmation for %s", application_id)
     now = datetime.now(timezone.utc)
     db[APPLICATIONS].update_one(
         {"_id": application_id},

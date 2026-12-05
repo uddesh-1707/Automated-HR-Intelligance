@@ -6,9 +6,11 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Body, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
@@ -45,6 +47,7 @@ from app.schemas import (
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
+    EmailNotSent,
     EmailDeliveryRejected,
     EmailNotConfigured,
     send_email,
@@ -57,7 +60,7 @@ from app.services.recruitment_agent import (
     run_recruitment_agent,
 )
 from app.services.semantic_matching import MatchingNotConfigured, OpenAIEmbeddingClient, PineconeVectorIndex
-from pydantic import EmailStr
+from pydantic import EmailStr, ValidationError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -367,15 +370,25 @@ def get_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
 
 
 @router.patch("/jobs/{job_id}", response_model=JobRead)
-def update_job(job_id: str, data: JobCreate, db: MongoDatabase, user: HRUser) -> dict:
+def update_job(job_id: str, db: MongoDatabase, user: HRUser, changes: dict[str, Any] = Body(...)) -> dict:
+    """Partial update: only the fields sent change. The merged job is validated as a whole."""
     existing = db[JOBS].find_one({"_id": job_id})
     if existing is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     if existing.get("status") in ("closed", "archived"):
         raise HTTPException(status_code=409, detail="Closed or archived jobs cannot be edited.")
-    fields = data.model_dump()
+    unknown = sorted(set(changes) - set(JobCreate.model_fields))
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"These fields can't be changed here: {', '.join(unknown)}.")
+    current = {key: existing[key] for key in JobCreate.model_fields if key in existing}
+    try:
+        data = JobCreate.model_validate({**current, **changes})
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=jsonable_encoder(exc.errors(include_url=False, include_context=False))) from None
+    merged = data.model_dump()
     if data.status == "published":
-        _validate_job_publish(fields)
+        _validate_job_publish(merged)
+    fields = {key: merged[key] for key in changes}
     patch = {**fields, "title_normalized": data.title.lower(), "updated_at": datetime.now(timezone.utc)}
     if data.status == "published":
         patch["public_token"] = existing.get("public_token")
@@ -787,7 +800,7 @@ def dashboard_summary(db: MongoDatabase, user: HRUser) -> dict:
         "total_applications": sum(counts.values()),
         "needs_review": counts.get("needs_review", 0),
         "in_interview": counts.get("interview", 0),
-        "open_jobs": db[JOBS].count_documents({"is_active": True}),
+        "open_jobs": db[JOBS].count_documents({"status": "published"}),  # is_active is computed, never stored
     }
 
 
@@ -1170,11 +1183,11 @@ def prepare_safe_email_retry(draft_id: str, db: MongoDatabase, user: HRUser) -> 
         raise HTTPException(status_code=404, detail="Email record not found.")
     if (
         original.get("delivery_status") != "failed"
-        or original.get("delivery_failure_type") != "explicit_rejection"
+        or original.get("delivery_failure_type") not in ("explicit_rejection", "not_sent")
     ):
         raise HTTPException(
             status_code=409,
-            detail="A retry is allowed only when the SMTP provider explicitly rejected delivery; ambiguous outcomes must not be retried.",
+            detail="A retry is allowed only when the email was rejected or never sent; ambiguous outcomes must not be retried.",
         )
     previous_retry = db["email_logs"].find_one({"retry_of": draft_id})
     if previous_retry:
@@ -1277,6 +1290,13 @@ def approve_and_send_email(draft_id: str, db: MongoDatabase, user: HRUser) -> di
             "created_at": datetime.now(timezone.utc),
         })
         raise HTTPException(status_code=502, detail="The SMTP provider rejected this recipient.")
+    except EmailNotSent as exc:
+        logger.warning("Approved email draft %s was not sent: %s", draft_id, exc.__cause__ or exc)
+        db["email_logs"].update_one(
+            {"_id": draft_id},
+            {"$set": {"delivery_status": "failed", "delivery_failure_type": "not_sent", "error_message": str(exc)}},
+        )
+        raise HTTPException(status_code=502, detail=f"{exc} Check the SMTP settings, then prepare a safe retry.")
     except EmailDeliveryError as exc:
         logger.exception("SMTP delivery outcome is unknown for approved email draft %s", draft_id)
         db["email_logs"].update_one(

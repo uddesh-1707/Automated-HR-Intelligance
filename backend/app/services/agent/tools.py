@@ -46,7 +46,7 @@ class YearArgs(BaseModel):
 
 class MonthArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM; defaults to this month.")
+    month: str | None = Field(default=None, pattern=r"^(19|20)\d{2}-(0[1-9]|1[0-2])$", description="YYYY-MM; defaults to this month.")
 
 
 class SearchArgs(BaseModel):

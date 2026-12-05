@@ -226,7 +226,7 @@ def help_text(user: dict) -> str:
 
 def _rules_leave(turn: Turn, message: str) -> str:
     text = message.lower()
-    user, db = turn.user, turn.db
+    user = turn.user
     is_hr = user.get("role") in HR_ROLES
     request_id = REQUEST_ID.search(message)
     head = split_reason(message)[0].lower()

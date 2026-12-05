@@ -1,4 +1,3 @@
-import hashlib
 import logging
 import re
 from difflib import SequenceMatcher
@@ -658,7 +657,9 @@ def _find_slot(
     day = local_start
     while day <= local_end:
         slot_time = datetime.combine(day, time(round_config.working_day_start_hour), tzinfo=zone)
-        day_end = datetime.combine(day, time(round_config.working_day_end_hour), tzinfo=zone)
+        # An end hour of 24 (allowed by the schema) means midnight at the end of the day; time(24) doesn't exist.
+        day_end = (datetime.combine(day + timedelta(days=1), time(0), tzinfo=zone) if round_config.working_day_end_hour == 24
+                   else datetime.combine(day, time(round_config.working_day_end_hour), tzinfo=zone))
         while slot_time + timedelta(minutes=round_config.duration_minutes) <= day_end:
             slot_end = slot_time + timedelta(minutes=round_config.duration_minutes)
             start_utc, end_utc = slot_time.astimezone(timezone.utc), slot_end.astimezone(timezone.utc)
@@ -1273,6 +1274,7 @@ def confirm_scheduling_plan(
             interview = {
                 "_id": existing["_id"] if existing else new_id(),
                 "application_id": app["_id"],
+                "candidate_id": app.get("candidate_id"),
                 "job_id": job["_id"],
                 "starts_at": start,
                 "timezone": plan["timezone"],
@@ -1289,10 +1291,9 @@ def confirm_scheduling_plan(
                 "progression_override_id": item.get("progression_override_id"),
                 "updated_at": now,
             }
+            meeting_reset = {"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None}
             if previous_interview:
-                invalidate_meeting(db, previous_interview, "rescheduled")
-                revoke_tokens(db, previous_interview["_id"], "rescheduled")
-                interview.update({"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None})
+                interview.update(meeting_reset)
             if existing:
                 updated = db[INTERVIEWS].update_one(
                     {"_id": existing["_id"], "status": existing.get("status")},
@@ -1302,6 +1303,26 @@ def confirm_scheduling_plan(
                     raise DuplicateKeyError("Interview changed while booking.")
             else:
                 db[INTERVIEWS].insert_one(interview)
+        except DuplicateKeyError:
+            item.update({"status": "unable_to_schedule", "reason": "A booking for this candidate and round already exists."})
+            unable_count += 1
+            continue
+        except Exception as exc:
+            logger.exception("Interview booking failed for application %s (%s)", app["_id"], type(exc).__name__)
+            item.update({"status": "unable_to_schedule", "reason": "Booking failed while saving the interview. Nothing was sent; try again."})
+            unable_count += 1
+            continue
+        # The new time is saved. Only now retire the old meeting link and evaluation links, so a failed save never
+        # leaves a still-scheduled interview without them.
+        try:
+            if previous_interview:
+                invalidate_meeting(db, previous_interview, "rescheduled")
+                revoke_tokens(db, previous_interview["_id"], "rescheduled")
+                db[INTERVIEWS].update_one({"_id": interview["_id"]}, {"$set": meeting_reset})
+        except Exception:
+            logger.exception("Could not retire the previous meeting for interview %s", interview["_id"])
+            item["warning"] = "The previous meeting link could not be disabled. Check the meeting provider."
+        try:
             db[AUDIT_LOGS].insert_one({
                 "event": "interview_round_rescheduled" if existing and existing.get("status") == "scheduled" else "interview_round_scheduled",
                 "job_id": job["_id"],
@@ -1321,42 +1342,40 @@ def confirm_scheduling_plan(
                 user_id=user["_id"],
                 move_to_interview_stage=True,
             )
-            item.update({
-                "status": "scheduled",
-                "reason": None,
-                "starts_at": start,
-                "ends_at": end,
-                "interview_id": interview["_id"],
-                "pipeline_status": f"Shortlisted for {round_config.name}" if pipeline_saved else None,
-                "meeting": round_config.location,
-                "interviewers": list(round_config.required_interviewers),
-            })
-            scheduled_count += 1
-            try:
-                results = notify_interview(
-                    db,
-                    interview=interview,
-                    candidate=candidate,
-                    job=job,
-                    user_id=user["_id"],
-                    extra_interviewers=_hr_attendee(round_config),
-                )
-                item.update({"notifications": results, "email_status": summarize_notifications(results)})
-            except Exception:
-                logger.exception("Interview notification step failed for application %s", app["_id"])
-                item.update({"notifications": [], "email_status": "failed"})
-            item.update({
-                "meeting_status": interview.get("meeting_status"),
-                "meeting_url": interview.get("meeting_url"),
-                "meeting_error": interview.get("meeting_error"),
-            })
-        except DuplicateKeyError:
-            item.update({"status": "unable_to_schedule", "reason": "A booking for this candidate and round already exists."})
-            unable_count += 1
-        except Exception as exc:
-            logger.exception("Interview booking failed for application %s (%s)", app["_id"], type(exc).__name__)
-            item.update({"status": "unable_to_schedule", "reason": "Booking failed while saving the interview. Nothing was sent; try again."})
-            unable_count += 1
+        except Exception:
+            # The interview is saved; don't report it as unscheduled because a follow-up write failed.
+            logger.exception("Audit or pipeline update failed after booking interview %s", interview["_id"])
+            pipeline_saved = False
+            item["warning"] = "The interview is booked, but its pipeline status could not be updated. Refresh and check."
+        item.update({
+            "status": "scheduled",
+            "reason": None,
+            "starts_at": start,
+            "ends_at": end,
+            "interview_id": interview["_id"],
+            "pipeline_status": f"Shortlisted for {round_config.name}" if pipeline_saved else None,
+            "meeting": round_config.location,
+            "interviewers": list(round_config.required_interviewers),
+        })
+        scheduled_count += 1
+        try:
+            results = notify_interview(
+                db,
+                interview=interview,
+                candidate=candidate,
+                job=job,
+                user_id=user["_id"],
+                extra_interviewers=_hr_attendee(round_config),
+            )
+            item.update({"notifications": results, "email_status": summarize_notifications(results)})
+        except Exception:
+            logger.exception("Interview notification step failed for application %s", app["_id"])
+            item.update({"notifications": [], "email_status": "failed"})
+        item.update({
+            "meeting_status": interview.get("meeting_status"),
+            "meeting_url": interview.get("meeting_url"),
+            "meeting_error": interview.get("meeting_error"),
+        })
 
     remaining = sum(item["status"] == "awaiting_confirmation" for item in plan["items"])
     final_status = "confirmed" if not remaining and not unable_count else "partially_confirmed"

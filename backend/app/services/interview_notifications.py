@@ -17,9 +17,10 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
 from app.core.config import settings
-from app.models import APPLICATIONS, AUDIT_LOGS, EMAIL_LOGS, EVALUATION_TOKENS, INTERVIEWS, JOBS, new_id
+from app.models import APPLICATIONS, AUDIT_LOGS, EMAIL_LOGS, EVALUATION_TOKENS, INTERVIEWS, new_id
 from app.services.email_notifications import (
     EmailDeliveryError,
+    EmailNotSent,
     EmailDeliveryRejected,
     EmailNotConfigured,
     send_email,
@@ -186,6 +187,9 @@ def _deliver(db: Database, log: dict) -> str:
         result = {"delivery_status": "not_configured", "error_message": str(exc)}
     except EmailDeliveryRejected as exc:
         result = {"delivery_status": "failed", "delivery_failure_type": "explicit_rejection", "error_message": str(exc)}
+    except EmailNotSent as exc:
+        logger.warning("Interview email %s was not sent: %s", claimed["_id"], exc.__cause__ or exc)
+        result = {"delivery_status": "not_sent", "delivery_failure_type": "not_sent", "error_message": str(exc)}
     except EmailDeliveryError as exc:
         logger.warning("SMTP outcome unknown for interview email %s", claimed["_id"])
         result = {"delivery_status": "unknown", "delivery_failure_type": "unknown", "error_message": str(exc)}

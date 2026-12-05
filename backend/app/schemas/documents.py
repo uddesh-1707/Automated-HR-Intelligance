@@ -12,7 +12,7 @@ PolicyCategory = Literal["handbook", "policy", "form", "other"]
 class DocumentType(BaseModel):
     code: str
     name: str
-    sensitive: bool  # identity/bank documents: admin-only on the HR side
+    sensitive: bool  # identity, bank and pay (offer letter, contract) documents: admin-only on the HR side
     has_expiry: bool  # e.g. passport, visa, contract
     employee_can_upload: bool
 
@@ -27,8 +27,8 @@ DOCUMENT_TYPES: dict[str, DocumentType] = {
         DocumentType(code="EDUCATION", name="Education certificate", sensitive=False, has_expiry=False, employee_can_upload=True),
         DocumentType(code="EXPERIENCE", name="Previous employment letter", sensitive=False, has_expiry=False, employee_can_upload=True),
         DocumentType(code="WORK_PERMIT", name="Visa or work permit", sensitive=False, has_expiry=True, employee_can_upload=True),
-        DocumentType(code="OFFER_LETTER", name="Offer or appointment letter", sensitive=False, has_expiry=False, employee_can_upload=False),
-        DocumentType(code="CONTRACT", name="Employment contract or agreement", sensitive=False, has_expiry=True, employee_can_upload=False),
+        DocumentType(code="OFFER_LETTER", name="Offer or appointment letter", sensitive=True, has_expiry=False, employee_can_upload=False),
+        DocumentType(code="CONTRACT", name="Employment contract or agreement", sensitive=True, has_expiry=True, employee_can_upload=False),
         DocumentType(code="OTHER", name="Other", sensitive=False, has_expiry=True, employee_can_upload=True),
     ]
 }

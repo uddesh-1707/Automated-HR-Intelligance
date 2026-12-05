@@ -18,7 +18,9 @@ from pydantic import ValidationError
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
-from app.models import ATTENDANCE, AUDIT_LOGS, DEPARTMENTS, EMPLOYEES, HOLIDAYS, LEAVE_REQUESTS, LEAVE_TYPES, SETTINGS, new_id
+from app.models import (
+    ATTENDANCE, AUDIT_LOGS, DEPARTMENTS, EMPLOYEES, HOLIDAYS, LEAVE_REQUESTS, LEAVE_TYPES, PAYROLL_RUNS, SETTINGS, new_id,
+)
 from app.schemas.attendance import (
     AttendanceCorrection,
     AttendanceDay,
@@ -39,7 +41,7 @@ from app.services.employees import CURRENT_STATUSES, own_employee_record
 
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 SETTINGS_ID = "attendance"
-MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+MONTH_PATTERN = re.compile(r"^(19|20)\d{2}-(0[1-9]|1[0-2])$")
 
 
 def _now() -> datetime:
@@ -93,6 +95,7 @@ def list_holidays(db: Database, year: int) -> list[HolidayRead]:
 
 def create_holiday(db: Database, data: HolidayCreate, user: dict) -> HolidayRead:
     holiday = {"_id": new_id(), "date": data.date.isoformat(), "name": data.name, "created_by": user["_id"], "created_at": _now()}
+    ensure_month_open(db, [holiday["date"][:7]])  # a holiday turns an absence into a paid day
     try:
         db[HOLIDAYS].insert_one(holiday)
     except DuplicateKeyError:
@@ -102,6 +105,10 @@ def create_holiday(db: Database, data: HolidayCreate, user: dict) -> HolidayRead
 
 
 def delete_holiday(db: Database, holiday_id: str, user: dict) -> None:
+    existing = db[HOLIDAYS].find_one({"_id": holiday_id})
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Holiday not found.")
+    ensure_month_open(db, [existing["date"][:7]])
     holiday = db[HOLIDAYS].find_one_and_delete({"_id": holiday_id})
     if holiday is None:
         raise HTTPException(status_code=404, detail="Holiday not found.")
@@ -223,6 +230,8 @@ def build_day(
             status = "upcoming"
         elif day == today:
             status = "not_checked_in"
+        elif employee.get("status") == "exited" and day >= employee.get("exit_recorded_on", "9999-12-31"):
+            status = "relieved"  # exit recorded with a later exit date: login is off, so this is paid notice
         else:
             status = "absent"
 
@@ -495,6 +504,15 @@ def _instant(day: str, hhmm: str) -> datetime:
     return datetime.combine(date.fromisoformat(day), datetime.min.time(), IST).replace(hour=hours, minute=minutes).astimezone(timezone.utc)
 
 
+def ensure_month_open(db: Database, months) -> None:
+    """Refuse changes that would alter pay in a month whose payroll is already finalized (there are no arrears yet)."""
+    closed = sorted({row["month"] for row in db[PAYROLL_RUNS].find({"month": {"$in": sorted(set(months))}, "status": "finalized"}, {"month": 1})})
+    if closed:
+        raise HTTPException(status_code=409, detail=(
+            f"Payroll for {', '.join(closed)} is already finalized, so this would change pay that was already paid. "
+            "Ask an administrator to handle it as an adjustment."))
+
+
 def correct_day(db: Database, employee_id: str, day: date, data: AttendanceCorrection, user: dict) -> EmployeeMonth:
     employee = _employee_or_404(db, employee_id)
     day_str = day.isoformat()
@@ -507,10 +525,13 @@ def correct_day(db: Database, employee_id: str, day: date, data: AttendanceCorre
         raise HTTPException(
             status_code=409, detail="Approved full-day leave covers this date. Cancel the leave first if the person worked.",
         )
-    existing = db[ATTENDANCE].find_one({"employee_id": employee_id, "date": day_str})
+    ensure_month_open(db, [day_str[:7]])
+    existing = db[ATTENDANCE].find_one({"employee_id": employee_id, "date": day_str}) or {}
+    sent = data.model_fields_set
     fields = {
-        "check_in": _instant(day_str, data.check_in) if data.check_in else None,
-        "check_out": _instant(day_str, data.check_out) if data.check_out else None,
+        # A time that wasn't sent keeps the punch on record; sending null clears it explicitly.
+        "check_in": (_instant(day_str, data.check_in) if data.check_in else None) if "check_in" in sent else existing.get("check_in"),
+        "check_out": (_instant(day_str, data.check_out) if data.check_out else None) if "check_out" in sent else existing.get("check_out"),
         "status_override": data.status,
         "source": "hr",
         "correction_reason": data.reason.strip(),
@@ -523,7 +544,7 @@ def correct_day(db: Database, employee_id: str, day: date, data: AttendanceCorre
         upsert=True,
     )
     before = None
-    if existing:
+    if existing.get("_id"):
         before = {key: existing.get(key) for key in ("check_in", "check_out", "status_override", "source")}
     _audit(db, "attendance_corrected", user, employee_id=employee_id, date=day_str, before=before,
            after={key: fields[key] for key in ("check_in", "check_out", "status_override")}, reason=fields["correction_reason"])

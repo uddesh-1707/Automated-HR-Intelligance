@@ -12,7 +12,7 @@ TIME_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"  # 24-hour HH:MM
 # not_checked_in = today, nothing yet; upcoming = a future day; not_employed = before joining or after exit.
 DayStatus = Literal[
     "present", "half_day", "absent", "checked_in", "incomplete", "not_checked_in",
-    "weekly_off", "holiday", "upcoming", "not_employed", "on_leave", "half_day_leave",
+    "weekly_off", "holiday", "upcoming", "not_employed", "on_leave", "half_day_leave", "relieved",
 ]
 
 

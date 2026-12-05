@@ -145,7 +145,11 @@ class PayrollProfile(BaseModel):
     @field_validator("uan", "bank_account", mode="before")
     @classmethod
     def digits(cls, value):
-        return value.replace(" ", "") if isinstance(value, str) and value.strip() else None
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)  # a number sent as JSON is still a UAN or account number, not "no value"
+        if isinstance(value, str):
+            return value.replace(" ", "") or None
+        return value  # anything else fails the pattern with a readable 422 instead of being saved as empty
 
 
 class SalaryStructure(BaseModel):
@@ -226,7 +230,7 @@ class PayslipPage(BaseModel):
 
 
 class PayrollRunCreate(BaseModel):
-    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    month: str = Field(pattern=r"^(19|20)\d{2}-(0[1-9]|1[0-2])$")
 
 
 class PayrollFinalize(BaseModel):

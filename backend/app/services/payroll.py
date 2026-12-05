@@ -16,6 +16,7 @@ Salary data is admin-only (see app.security.can_view_compensation), so every pay
 import calendar
 import csv
 import io
+import logging
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -50,6 +51,8 @@ PROFILE_HISTORY = {
     "opening_fy": "Opening balance year", "opening_gross": "Opening gross salary", "opening_tds": "Opening TDS",
 }
 MASKED = {"pan", "uan", "bank_account"}
+
+logger = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -371,8 +374,9 @@ def finalize(db: Database, run_id: str, acknowledge_warnings: bool, user: dict) 
         try:
             with _claimed(db, later["_id"], "recalculated") as claimed:
                 _store_calculation(db, claimed)
-        except HTTPException:
-            pass
+        except HTTPException as error:
+            # Not fatal: finalizing that month recalculates it first. But say so instead of hiding it.
+            logger.warning("Could not refresh later payroll draft %s after finalizing %s: %s", later["_id"], run["month"], error.detail)
     return get_run(db, run_id)
 
 

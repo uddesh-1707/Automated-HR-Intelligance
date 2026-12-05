@@ -59,7 +59,14 @@ def signup(data: SignupRequest, db: MongoDatabase) -> TokenRead:
         raise
     if invite:
         invite_service.complete_invite(db, invite["_id"], user["_id"])
-    if employee and not employee_service.link_employee_account(db, employee["_id"], user["_id"]):
+    if employee:
+        try:
+            linked = employee_service.link_employee_account(db, employee["_id"], user["_id"])
+        except PyMongoError:
+            db[USERS].delete_one({"_id": user["_id"]})  # don't leave a half-linked account that blocks a retry
+            logger.exception("Unable to link the new account to employee %s", employee["_id"])
+            raise
+    if employee and not linked:
         db[USERS].delete_one({"_id": user["_id"]})  # another signup claimed this record a moment earlier
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account already exists for this employee. Please sign in.")
     return TokenRead(access_token=create_access_token(user["_id"], user["role"]), user=user_read(user))

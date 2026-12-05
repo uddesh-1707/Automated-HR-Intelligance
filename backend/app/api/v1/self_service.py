@@ -53,7 +53,7 @@ def check_out(db: MongoDatabase, user: EmployeeUser) -> TodayAttendance:
 
 @router.get("/attendance", response_model=EmployeeMonth)
 def my_attendance_month(
-    db: MongoDatabase, user: EmployeeUser, month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    db: MongoDatabase, user: EmployeeUser, month: str | None = Query(default=None, pattern=r"^(19|20)\d{2}-(0[1-9]|1[0-2])$")
 ) -> EmployeeMonth:
     return attendance_service.my_month(db, user, month)
 
