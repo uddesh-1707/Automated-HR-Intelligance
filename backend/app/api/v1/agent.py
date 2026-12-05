@@ -5,6 +5,10 @@ it serves (checked when the tool is offered and again when it runs). Changes are
 run when the same person confirms them with ``POST /agent/actions/{id}/confirm``.
 """
 
+import threading
+import time
+from collections import defaultdict, deque
+
 from fastapi import APIRouter, HTTPException, Query
 
 from app.api.deps import CurrentUser
@@ -14,6 +18,22 @@ from app.schemas.agent import AgentAction, AgentActionPage, ActionStatus, ChatRe
 from app.services.agent import actions, store, supervisor
 
 router = APIRouter()
+
+CHATS_PER_MINUTE = 20
+_recent: dict[str, deque] = defaultdict(deque)
+_recent_lock = threading.Lock()
+
+
+def _rate_limit(user: dict) -> None:
+    """Per-process limit on chats per user (each can call an external LLM up to four times)."""
+    now = time.monotonic()
+    with _recent_lock:
+        stamps = _recent[user["_id"]]
+        while stamps and now - stamps[0] > 60:
+            stamps.popleft()
+        if len(stamps) >= CHATS_PER_MINUTE:
+            raise HTTPException(status_code=429, detail="You're sending messages too quickly. Wait a minute and try again.")
+        stamps.append(now)
 
 
 def _enabled() -> None:
@@ -25,6 +45,7 @@ def _enabled() -> None:
 @router.post("/chat", response_model=ChatResponse)
 def chat(data: ChatRequest, db: MongoDatabase, user: CurrentUser) -> dict:
     _enabled()
+    _rate_limit(user)
     if not data.message.strip():
         raise HTTPException(status_code=422, detail="Type a message first.")
     return supervisor.chat(db, user, data.message, data.conversation_id)

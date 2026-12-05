@@ -184,7 +184,8 @@ Never create test accounts in the real `peopleflow` database.
 - **Tools** (`services/agent/tools.py`): each wraps an existing service function, has a Pydantic args model with `extra="forbid"`, and never takes an employee or user id: identity is the signed-in user. Roles are checked when tools are offered and again when they run. No salary, bank or identity data in any tool result (replies can reach an external LLM).
 - **Writes** (`actions.py`): a write tool only stores a proposal in `agent_actions` (expires after 30 minutes) with a readable summary. Only the proposer can confirm; confirm claims it atomically (`proposed` → `executing`), re-reads the account (disabled or role changed → refused), re-validates the stored args and runs the same service function once. Audited as `agent_action_executed` / `agent_action_failed` (field names only). The `agent_actions_sweep` job expires old proposals and fails ones stuck in `executing` (never retried).
 - **Supervisor** (`supervisor.py`): routes by keywords; follow-ups keep the conversation's domain. With no LLM it answers with rules (dates like `2026-12-10`, `12 Dec`, `tomorrow`; types by code or name). With an LLM it uses tool calling (4 rounds max, one change per turn, tool results marked as data); on provider errors it falls back to rules. Recruitment questions are pointed to the Recruitment assistant.
-- **Storage:** `agent_conversations` (text only, last 100 messages), `agent_runs` (tool names, status and timings, no results; 90-day TTL).
+- **Limits:** 20 chats a minute per user (per process, 429), at most 8 tool calls per reply. Free text written by other people (leave reasons, notes, notification bodies) is removed from what the LLM sees.
+- **Storage:** `agent_conversations` (text only, last 100 messages; deleted after 90 idle days), `agent_actions` (deleted after 90 days; the audit log keeps the record), `agent_runs` (tool names, status and timings, no results; 90-day TTL).
 - **UI:** floating ✦ launcher in `EmployeeLayout`; HR page `/assistant` (nav "HR assistant"). Action cards with Confirm / Cancel.
 
 ## Changelog
@@ -192,7 +193,8 @@ Never create test accounts in the real `peopleflow` database.
 - **2026-12-05:** Phase 2 agent core (feature 11):
   - HR assistant: tool registry, proposals with confirmation, supervisor (rules + LLM tool calling), conversations and traces, sweep job, chat UI for employees and HR.
   - Designed with the ECC `code-architect` agent; Context7 not needed (no new library APIs). End-to-end HTTP smoke test 21/21 against a throwaway database.
-  - Tests: backend 185, frontend 31.
+  - Reviewed with the ECC `security-reviewer` agent: rate limit, tool-call budget, other people's free text kept from the LLM, retention TTLs, safer error handling.
+  - Tests: backend 186, frontend 31.
 
 - **2026-12-05:** Phase 1 platform foundations:
   - In-app notifications with a bell in both layouts (HR and employee), live push over an authenticated WebSocket, and polling as a fallback.

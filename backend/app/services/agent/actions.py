@@ -145,7 +145,8 @@ def confirm(db: Database, user: dict, action_id: str) -> dict:
 def _compact(result) -> dict | None:
     if not isinstance(result, dict):
         return None
-    return {key: value for key, value in result.items() if isinstance(value, (str, int, float, bool)) or value is None}
+    keep = ("id", "status", "type", "start_date", "end_date", "days", "date", "checked_in", "checked_out")
+    return {key: result[key] for key in keep if key in result and (isinstance(result[key], (str, int, float, bool)) or result[key] is None)}
 
 
 def cancel(db: Database, user: dict, action_id: str) -> dict:
