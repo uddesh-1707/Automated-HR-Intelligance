@@ -247,7 +247,7 @@ def test_evaluation_links_drive_outcomes_and_next_round_eligibility(client, admi
     held = client.post(f"/api/v1/evaluations/{tokens['Wait Person']}", json={"outcome": "on_hold", "feedback": "Need a second opinion first."})
     assert held.status_code == 200 and "pending" in held.json()["message"]
 
-    applications = {a["id"]: a for a in client.get("/api/v1/recruitment/applications", headers=admin_headers).json()}
+    applications = {a["id"]: a for a in client.get("/api/v1/recruitment/applications", headers=admin_headers).json()["items"]}
     assert "Passed Technical Interview 2 \u00b7 eligible for Technical Interview 3" in applications[people["passed"]]["pipeline_status"]
     assert applications[people["failed"]]["pipeline_status"] == "Not selected after Technical Interview 2"
     assert applications[people["on_hold"]]["pipeline_status"] == "On hold after Technical Interview 2"
@@ -281,7 +281,7 @@ def test_evaluation_links_expire_and_die_on_cancellation(client, admin_headers, 
     assert client.get(f"/api/v1/evaluations/{token}").status_code == 410
     db["evaluation_tokens"].update_many({}, {"$set": {"expires_at": datetime.now(timezone.utc) + timedelta(days=1)}})
 
-    interview = next(i for i in client.get("/api/v1/interviews", headers=admin_headers).json() if i["round_id"] == "technical-2")
+    interview = next(i for i in client.get("/api/v1/interviews", headers=admin_headers).json()["items"] if i["round_id"] == "technical-2")
     payload = {k: v for k, v in interview.items() if k not in {"id", "candidate_name", "candidate_email", "job_title", "pipeline_status", "email_status", "meeting_status", "meeting_url", "meeting_error"}}
     payload["status"] = "cancelled"
     assert client.put(f"/api/v1/interviews/{interview['id']}", headers=admin_headers, json=payload).status_code == 200

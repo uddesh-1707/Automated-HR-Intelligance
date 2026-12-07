@@ -7,7 +7,8 @@ Rules:
   over-book. Types without a quota (leave without pay) have no limit.
 - Days are counted with the attendance rules (weekly offs and holidays are skipped unless the type counts all days),
   using the shared ``attendance.leave_portions`` so attendance and leave never disagree.
-- Approvers: HR (admin/recruiter) for anyone, or the employee's direct manager through self-service.
+- Approvers: an administrator for anyone, or the employee's direct manager through self-service. Nobody
+  decides on their own request; recruiters see requests but can't decide or cancel approved leave (it changes pay).
   Rejections need a note. Employees may cancel pending leave, or approved leave that has not started; HR may cancel any.
 - Approved leave appears in attendance as on_leave / half_day_leave. Paid leave is not loss of pay; unpaid leave is.
 """
@@ -213,11 +214,39 @@ def add_adjustment(db: Database, employee_id: str, data: LeaveAdjustmentCreate, 
 
 # --- Serialising requests -------------------------------------------------------------------------
 
+def _is_own_request(request: dict, viewer: dict, employee: dict | None) -> bool:
+    """Whether this request is the viewer's own leave. HR accounts aren't linked to an employee record the way
+    employee accounts are, so the record's account and work email count too."""
+    if viewer.get("employee_id") and viewer["employee_id"] == request["employee_id"]:
+        return True
+    if employee is None:
+        return False
+    if employee.get("user_id") and employee["user_id"] == viewer.get("_id"):
+        return True
+    email = (employee.get("email") or "").strip().lower()
+    return bool(email) and email == (viewer.get("email") or "").strip().lower()
+
+
+def _can_decide(request: dict, viewer: dict, employee: dict | None) -> bool:
+    """Leave changes pay (LOP), so only administrators decide from the HR side; managers decide for their direct
+    reports through self-service. Nobody decides on their own request."""
+    if request["status"] != "pending" or _is_own_request(request, viewer, employee):
+        return False
+    if viewer.get("role") == "admin":
+        return True
+    if viewer.get("role") != "employee" or not viewer.get("employee_id"):
+        return False
+    return bool(employee and employee.get("manager_id") == viewer["employee_id"])
+
+
 def _can_cancel(request: dict, viewer: dict, today: str) -> bool:
     if request["status"] not in OPEN_STATUSES:
         return False
-    if _is_hr(viewer):
+    if viewer.get("role") == "admin":
         return True
+    if _is_hr(viewer):
+        # Recruiters can withdraw a pending request, but cancelling approved leave changes pay: administrators only.
+        return request["status"] == "pending"
     if viewer.get("employee_id") != request["employee_id"]:
         return False
     return request["status"] == "pending" or request["start_date"] > today
@@ -250,6 +279,7 @@ def _serialize(db: Database, requests: list[dict], viewer: dict) -> list[LeaveRe
             cancelled_by=emails.get(request.get("cancelled_by")), cancelled_at=request.get("cancelled_at"),
             cancel_reason=request.get("cancel_reason"),
             can_cancel=_can_cancel(request, viewer, today),
+            can_decide=_can_decide(request, viewer, employees.get(request["employee_id"])),
         ))
     return items
 
@@ -360,9 +390,9 @@ def _describe(request: dict, leave_type: dict | None = None) -> str:
 
 
 def _approvers(db: Database, employee: dict) -> list[str]:
-    """The manager's account if they have one, otherwise HR."""
+    """The manager's account if they have one, otherwise the administrators (the HR users who can decide)."""
     manager_user = notifications.user_id_for_employee(db, employee.get("manager_id"))
-    return [manager_user] if manager_user else notifications.hr_user_ids(db)
+    return [manager_user] if manager_user else notifications.hr_user_ids(db, roles=("admin",))
 
 
 def _notify_applied(db: Database, employee: dict, leave_type: dict, request: dict) -> None:
@@ -397,19 +427,13 @@ def _send_to_employee(db: Database, request: dict, actor: dict, type: str, title
 
 # --- Deciding and cancelling ----------------------------------------------------------------------
 
-def _can_decide(db: Database, request: dict, user: dict) -> bool:
-    if _is_hr(user):
-        return True
-    if user.get("role") != "employee" or not user.get("employee_id") or request["employee_id"] == user["employee_id"]:
-        return False
-    employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]}, {"manager_id": 1})
-    return bool(employee and employee.get("manager_id") == user["employee_id"])
-
-
 def decide(db: Database, request_id: str, data: LeaveDecision, user: dict) -> LeaveRequestRead:
     request = _request_or_404(db, request_id)
-    if not _can_decide(db, request, user):
-        raise HTTPException(status_code=403, detail="Only HR or this employee's manager can decide on this request.")
+    employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]}, {"manager_id": 1, "user_id": 1, "email": 1})
+    if _is_own_request(request, user, employee):
+        raise HTTPException(status_code=403, detail="You can't decide on your own leave request. An administrator or your manager decides it.")
+    if not _can_decide({**request, "status": "pending"}, user, employee):
+        raise HTTPException(status_code=403, detail="Only an administrator or this employee's manager can decide on this request.")
     if request["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"This request is already {request['status']}.")
     if data.decision == "approve":
@@ -438,6 +462,8 @@ def cancel(db: Database, request_id: str, data: LeaveCancel, user: dict) -> Leav
     request = _request_or_404(db, request_id)
     if not _is_hr(user) and user.get("employee_id") != request["employee_id"]:
         raise HTTPException(status_code=403, detail="You can only cancel your own leave.")
+    if user.get("role") == "recruiter" and request["status"] == "approved":
+        raise HTTPException(status_code=403, detail="Cancelling approved leave changes pay, so only an administrator can do it.")
     if request["status"] not in OPEN_STATUSES:
         raise HTTPException(status_code=409, detail=f"This request is already {request['status']}.")
     if not _can_cancel(request, user, today_ist().isoformat()):

@@ -14,6 +14,7 @@ from app.services.email_notifications import (
     EmailDeliveryError,
     EmailDeliveryRejected,
     EmailNotConfigured,
+    email_enabled,
     EmailNotSent,
     send_email,
 )
@@ -30,7 +31,7 @@ PARSER_VERSION = "deterministic-v2"
 
 
 def send_application_confirmation(db: Database, application_id: str) -> None:
-    if not settings.smtp_host or not settings.smtp_from_email:
+    if not email_enabled():
         return
     application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:

@@ -25,10 +25,10 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    Promise.all([apiRequest("/recruitment/dashboard/summary"), apiRequest("/interviews?upcoming_only=true")])
+    Promise.all([apiRequest("/recruitment/dashboard/summary"), apiRequest("/interviews?upcoming_only=true&page_size=5")])
       .then(([counts, upcoming]) => {
         setSummary(counts);
-        setInterviews(upcoming.slice(0, 5));
+        setInterviews(upcoming.items);
       })
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));

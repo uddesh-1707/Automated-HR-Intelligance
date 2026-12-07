@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../services/api";
 import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { useToast } from "../components/Toast";
+import InviteLinkCard from "../components/InviteLinkCard";
 import { formatDate } from "../services/employeeOptions";
 
 const STATUS_TEXT = { pending: "Waiting", used: "Joined", revoked: "Revoked", expired: "Expired" };
@@ -28,20 +29,11 @@ export default function TeamAccessPage() {
       setCreated(result);
       setEmail("");
       load();
-      toast.success("Invitation created. Copy the link and send it to them.");
+      toast.success(result.emailed ? "Invitation emailed." : "Invitation created. Copy the link and send it to them.");
     } catch (err) {
       toast.error(err.message);
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(created.signup_url);
-      toast.success("Invitation link copied.");
-    } catch {
-      toast.error("Couldn't copy automatically. Select the link and copy it.");
     }
   }
 
@@ -62,7 +54,7 @@ export default function TeamAccessPage() {
         <div>
           <div className="eyebrow">TEAM ACCESS</div>
           <h1>HR team invitations<span className="heading-period">.</span></h1>
-          <p className="muted">HR accounts are invite-only. Invite a work email, then send the person the one-time link. Links expire after 7 days. Employees don't need an invitation: they sign up with the email in the employee directory.</p>
+          <p className="muted">HR accounts are invite-only. Invite a work email: the one-time link is emailed when email is set up, and shown here to copy. Links expire after 7 days. Employees are invited from their own page under People, or verify their work email when they sign up.</p>
         </div>
       </div>
       <ErrorMessage>{error}</ErrorMessage>
@@ -72,13 +64,7 @@ export default function TeamAccessPage() {
           <input type="email" required aria-label="Work email to invite" placeholder="name@company.com" value={email} onChange={e => setEmail(e.target.value)} />
           <button className="button button-primary button-small" disabled={busy}>{busy ? "Inviting…" : "Create invitation"}</button>
         </form>
-        {created && (
-          <div className="side-card invite-link">
-            <p>Send this link to <b>{created.email}</b>. It is shown only once.</p>
-            <code aria-label="Invitation link">{created.signup_url}</code>
-            <button type="button" className="button button-small" onClick={copyLink}>Copy link</button>
-          </div>
-        )}
+        {created && <InviteLinkCard invite={created} />}
       </section>
       <section className="panel list-panel">
         <h2>Invitations</h2>

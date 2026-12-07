@@ -53,7 +53,7 @@ def test_interview_scheduling_validation_and_status_updates(client, admin_header
     update = client.put(f"{endpoint}/{interview['id']}", headers=admin_headers, json=completed)
     assert update.status_code == 200
     assert update.json()["status"] == "completed"
-    assert client.get(endpoint, headers=admin_headers).json()[0]["status"] == "completed"
+    assert client.get(endpoint, headers=admin_headers).json()["items"][0]["status"] == "completed"
 
 
 def test_interviews_router_can_report_duplicate_interviews():

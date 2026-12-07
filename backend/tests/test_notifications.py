@@ -10,6 +10,7 @@ from app.models import LEAVE_REQUESTS, USERS
 from app.services import attendance as attendance_service
 from app.services import notifications
 from app.services.notification_hub import NotificationHub
+from helpers import signup_employee
 
 PASSWORD = "employee-password-123"
 ME = "/api/v1/me/leave"
@@ -39,7 +40,7 @@ def _employee(client, admin_headers, email, name, **extra):
 
 
 def _account(client, email):
-    response = client.post("/api/v1/auth/signup", json={"email": email, "password": PASSWORD, "account_type": "employee"})
+    response = signup_employee(client, email, PASSWORD)
     assert response.status_code == 201, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
@@ -118,13 +119,13 @@ def test_leave_application_notifies_the_manager_and_decisions_notify_the_employe
     assert "Project deadline" in body
 
 
-def test_without_a_manager_hr_is_notified(client, admin_headers):
+def test_without_a_manager_administrators_are_notified(client, admin_headers):
     _employee(client, admin_headers, "solo@example.com", "Solo Person")
     headers = _account(client, "solo@example.com")
     request = _apply(client, headers)
     _token, recruiter = _login(client, "recruiter@example.com")
     assert _titles(client, admin_headers) == ["Solo Person applied for leave"]
-    assert _titles(client, recruiter) == ["Solo Person applied for leave"]
+    assert _titles(client, recruiter) == []  # recruiters can't decide leave, so they aren't asked to
     rejected = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "reject", "note": "Short staffed"}, headers=admin_headers)
     assert rejected.status_code == 200
     assert _titles(client, headers) == ["Your leave was rejected"]

@@ -6,10 +6,11 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.api.deps import AdminUser, CurrentUser
 from app.core.database import MongoDatabase
-from app.models import USERS, new_id
+from app.models import AUDIT_LOGS, EMPLOYEES, USERS, new_id
 from app.services import employees as employee_service
+from app.services import employee_accounts as account_service
 from app.services import invites as invite_service
-from app.schemas import LoginRequest, SignupRequest, TokenRead, UserRead
+from app.schemas import LoginRequest, MessageRead, SelfSignupConfirm, SelfSignupStart, SignupRequest, TokenRead, UserRead
 from app.schemas.invites import InviteCreate, InviteCreated, InviteRead
 from app.security import create_access_token, hash_password, verify_password
 
@@ -33,42 +34,70 @@ def login(data: LoginRequest, db: MongoDatabase) -> TokenRead:
 
 @router.post("/signup", response_model=TokenRead, status_code=status.HTTP_201_CREATED)
 def signup(data: SignupRequest, db: MongoDatabase) -> TokenRead:
+    """Create an account from an invitation link. Employees without a link use /signup/verify-email."""
     email = data.email.lower()
-    employee = employee_service.find_signup_employee(db, email) if data.account_type == "employee" else None
+    if data.account_type == "employee":
+        return _employee_signup_with_invite(db, email, data)
     # HR accounts are invite-only: an administrator must have invited this exact email.
-    invite = invite_service.claim_invite(db, data.invite_token, email) if employee is None else None
+    invite = invite_service.claim_invite(db, data.invite_token, email)
     user = {
         "_id": new_id(),
         "email": email,
         "password_hash": hash_password(data.password),
-        "role": "employee" if employee else invite["role"],
+        "role": invite["role"],
         "created_at": datetime.now(timezone.utc),
     }
-    if employee:
-        user["employee_id"] = employee["_id"]
     try:
         db[USERS].insert_one(user)
     except DuplicateKeyError:
-        if invite:
-            invite_service.release_invite(db, invite["_id"])
+        invite_service.release_invite(db, invite["_id"])
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists")
     except PyMongoError:
-        if invite:
-            invite_service.release_invite(db, invite["_id"])
+        invite_service.release_invite(db, invite["_id"])
         logger.exception("Unable to create %s account", user["role"])
         raise
-    if invite:
-        invite_service.complete_invite(db, invite["_id"], user["_id"])
-    if employee:
-        try:
-            linked = employee_service.link_employee_account(db, employee["_id"], user["_id"])
-        except PyMongoError:
-            db[USERS].delete_one({"_id": user["_id"]})  # don't leave a half-linked account that blocks a retry
-            logger.exception("Unable to link the new account to employee %s", employee["_id"])
-            raise
-    if employee and not linked:
-        db[USERS].delete_one({"_id": user["_id"]})  # another signup claimed this record a moment earlier
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account already exists for this employee. Please sign in.")
+    invite_service.complete_invite(db, invite["_id"], user["_id"])
+    return TokenRead(access_token=create_access_token(user["_id"], user["role"]), user=user_read(user))
+
+
+def _employee_signup_with_invite(db, email: str, data: SignupRequest) -> TokenRead:
+    if not data.invite_token:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Use the invitation link HR sent you, or verify your work email to sign up.",
+        )
+    invite = invite_service.claim_invite(db, data.invite_token, email, role=invite_service.EMPLOYEE_ROLE)
+    employee = db[EMPLOYEES].find_one({"_id": invite.get("employee_id")}, {"email": 1, "status": 1, "user_id": 1})
+    # Re-check: the record may have changed since HR sent the link.
+    if (
+        employee is None
+        or employee.get("status") not in employee_service.CURRENT_STATUSES
+        or (employee.get("email") or "").strip().lower() != email
+    ):
+        invite_service.release_invite(db, invite["_id"])
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Your employee record changed after this invitation was sent. Ask HR for a new one.")
+    try:
+        user = account_service.create_employee_account(db, employee["_id"], email, hash_password(data.password))
+    except (HTTPException, PyMongoError):
+        invite_service.release_invite(db, invite["_id"])
+        raise
+    invite_service.complete_invite(db, invite["_id"], user["_id"])
+    db[AUDIT_LOGS].insert_one({
+        "event": "employee_account_created", "method": "invitation", "employee_id": employee["_id"],
+        "user_id": user["_id"], "invite_id": invite["_id"], "created_at": datetime.now(timezone.utc),
+    })
+    return TokenRead(access_token=create_access_token(user["_id"], user["role"]), user=user_read(user))
+
+
+@router.post("/signup/verify-email", response_model=MessageRead, status_code=status.HTTP_202_ACCEPTED)
+def start_employee_signup(data: SelfSignupStart, db: MongoDatabase) -> MessageRead:
+    """Employees without an invitation: email a link to the work address. The reply is the same for every email."""
+    return MessageRead(message=account_service.start_self_signup(db, data.email, data.password))
+
+
+@router.post("/signup/verify-email/confirm", response_model=TokenRead, status_code=status.HTTP_201_CREATED)
+def confirm_employee_signup(data: SelfSignupConfirm, db: MongoDatabase) -> TokenRead:
+    user = account_service.finish_self_signup(db, data.token)
     return TokenRead(access_token=create_access_token(user["_id"], user["role"]), user=user_read(user))
 
 

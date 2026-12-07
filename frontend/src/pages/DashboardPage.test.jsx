@@ -9,7 +9,7 @@ vi.mock("../services/api", () => ({ apiRequest: mocks.apiRequest }));
 function mockApi(summary) {
   mocks.apiRequest.mockImplementation(path => {
     if (path === "/recruitment/dashboard/summary") return Promise.resolve(summary);
-    if (path.startsWith("/interviews")) return Promise.resolve([]);
+    if (path.startsWith("/interviews")) return Promise.resolve({ items: [], total: 0, page: 1, page_size: 5 });
     return Promise.reject(new Error(`unexpected ${path}`));
   });
 }

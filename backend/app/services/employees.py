@@ -203,6 +203,7 @@ def _serialize_many(
             compensation=item.get("compensation") if show_pay else None,
             compensation_visible=show_pay,
             direct_report_count=report_counts.get(item["_id"], 0),
+            has_account=bool(item.get("user_id")),
             created_at=item["created_at"],
             updated_at=item["updated_at"],
         )
@@ -413,21 +414,6 @@ def employee_summary(db: Database) -> EmployeeSummary:
 
 
 # --- Employee self-service accounts ---------------------------------------------------------------
-
-def find_signup_employee(db: Database, email: str) -> dict:
-    """Employees may only create an account for a current directory record that has none yet."""
-    employee = db[EMPLOYEES].find_one(
-        {"email": email.strip().lower(), "status": {"$in": list(CURRENT_STATUSES)}}, {"_id": 1, "user_id": 1}
-    )
-    if employee is None:
-        raise HTTPException(
-            status_code=403,
-            detail="We couldn't find a current employee with this work email. Ask HR to add you to the directory first.",
-        )
-    if employee.get("user_id"):
-        raise HTTPException(status_code=409, detail="An account already exists for this employee. Please sign in.")
-    return employee
-
 
 def link_employee_account(db: Database, employee_id: str, user_id: str) -> bool:
     """Attach a login to an employee record. False if another account claimed it first."""

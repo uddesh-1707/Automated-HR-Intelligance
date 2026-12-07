@@ -1,0 +1,247 @@
+# Plan: from the current HRMS to the automated multi-agent HRMS
+
+Status on 2026-12-07. Sources: the proposal (`Digital_HRMS_Project_Proposal_Real_Time_Problems_and_Solutions.pdf`, 11 features), `TECHNICAL_DOCUMENTATION.md` (target agent design), `CLAUDE.md` (what is built), and the code in `backend/app/services/agent/`.
+
+## 1. The goal, in one paragraph
+
+An HRMS that covers the proposal's 11 features, where people can do their HR work either on screens or by asking an assistant. A **supervisor agent** understands the request and hands it to a **specialist agent** for that area (people, time, payroll, recruitment, onboarding, performance, policies, analytics). Specialists call the **same service functions as the REST API**, so the agent can never do something the screens would refuse. **Every change an agent proposes is confirmed by a person** before it runs. Background agents check for problems (expiring documents, payroll warnings, missing data) and tell the right people.
+
+### The two source documents disagree. This plan resolves them as follows
+
+| Topic | Proposal PDF | TECHNICAL_DOCUMENTATION.md | This plan |
+|---|---|---|---|
+| Scope | 11 features, including attendance, leave, documents | 8 agents, including Learning, Engagement, Compliance | The **proposal's 11 features are the scope**. Agents from the technical document are kept where they serve those features. |
+| Database | MongoDB | PostgreSQL + pgvector, Redis | **MongoDB stays** (built, tested, matches the proposal). |
+| Agent framework | not specified | LangGraph + LangChain | **Keep the in-house agent core.** Adopt LangGraph only if the gate in section 5 is met. |
+| Vector store | not specified | Qdrant / Chroma | **Pinecone** (already configured for resumes), separate namespace for policies. |
+| Backend | Node/Express | FastAPI | **FastAPI stays.** |
+| Storage | Cloudinary | not specified | Storage interface with local disk (today) and an S3-compatible driver. |
+| Agent writes | not specified | agents execute actions directly | **Proposals confirmed by a person** (already built; keep it). |
+| Predictions (attrition, success, LSTM forecasts) | "attrition reports" | ML models | **Computed reports now** (attrition rate, trends). Models only once there are 2+ years of real history. |
+| Sentiment analysis of Slack/email | not in scope | Engagement agent | **Not built.** Reading employees' messages to score mood is a privacy and trust problem. |
+
+## 2. Where the project stands
+
+### 2.1 Features against what the proposal promises
+
+| # | Feature | Proposal's promised solution | Built | Still missing |
+|---|---|---|---|---|
+| 1 | Employee management | Central database, profile, department, salary, documents, search | Done | — |
+| 2 | Recruitment | Job postings, candidate portal, pipeline, status tracking, **offer generation** | Jobs, public apply page, pipeline, interviews, evaluations, emails | **Offer generation**, candidate status page, **onboarding** (from the technical document) |
+| 3 | Attendance | Check-in/out, work hours, **overtime and attendance reports** | Check-in/out, hours, late/half-day/absent, holidays, corrections, LOP | **Overtime**, exportable attendance reports |
+| 4 | Leave | Requests, approval workflow, balance, holiday calendar | Done | Carry-forward is manual; sandwich rule; email notices |
+| 5 | Payroll | Automatic payroll, tax/PF, payslip PDF | Done (Indian rules, runs, PDF, CSV) | Full and final settlement, Form 16, PF/ESI challans, bank file; check FY 2026-27 tax rules |
+| 6 | Performance | KPI tracking, quarterly reviews, ratings, goals, analytics | **Nothing** | Everything |
+| 7 | Self-service | Payslips, apply leave, update profile, view attendance | All of that (profile edit is phone only) | Performance pages; more editable profile fields (address, emergency contact) |
+| 8 | Documents | **Secure cloud storage**, versioning, download | Versions, verification, expiry, policies with acknowledgement; local disk | **Cloud storage**; offer letters filed automatically |
+| 9 | Dashboard & analytics | Hiring, attendance, leave, payroll analytics; attrition reports | Recruitment dashboard, headcount by department | **Attendance, leave, payroll and attrition analytics** |
+| 10 | AI resume screening | Extract skills, compare with JD, rank | Done | Known scoring issues (see CLAUDE.md) |
+| 11 | AI HR chatbot | Natural-language chatbot integrated with the HRMS | HR assistant: leave, attendance, people, documents, payslips, notifications; confirmations | **Policy answers (RAG)**, specialist agents, one assistant instead of two |
+
+### 2.2 Agents against TECHNICAL_DOCUMENTATION.md
+
+| Agent in the document | Today | Plan |
+|---|---|---|
+| Coordinator | `agent/supervisor.py`: routes by keyword or LLM tool calling, then calls tools itself | Becomes a real router that hands off to specialists (Phase 1) |
+| Recruitment | `recruitment_agent.py` with its own tools (`agent_tools.py`) and its own endpoint, not reachable from the supervisor | Registered as a specialist under the supervisor (Phase 1) |
+| Onboarding | — | Built with the onboarding module (Phase 4) |
+| Performance | — | Built with the performance module (Phase 3) |
+| Learning & development | — | **Deferred**: not one of the 11 features |
+| Payroll | Assistant only lists your own payslips | Admin payroll specialist: explain a run, flag unusual changes, prepare drafts as proposals (Phase 6) |
+| Analytics | — | Read-only specialist over the analytics module (Phase 5) |
+| Engagement (chatbot + sentiment) | Chatbot part exists | Chatbot becomes the Policy specialist with RAG (Phase 2); **sentiment not built** |
+| Compliance | Audit logs; one reminder job | Background compliance agent: scheduled checks that notify people (Phase 6) |
+
+**Count today:** 1 built (Recruitment), 2 partly built (Coordinator, chatbot), 6 not started.
+
+### 2.3 Platform pieces from the technical document
+
+| Piece | Today | Plan |
+|---|---|---|
+| Tool registry with roles | Done (`agent/tools.py`, each tool has a `domain` and roles) | Group tools by specialist (Phase 1) |
+| Human approval of writes | Done (`agent/actions.py`) | Keep for every agent |
+| Conversation memory | Done (last 100 messages, 90-day retention) | Add conversation summaries for long chats (Phase 7); no long-term "a-mem" store |
+| Run traces | Done (`agent_runs`) | Add an evaluation set and routing metrics (Phase 1) |
+| RAG | Resumes only (Pinecone) | Policies and handbook (Phase 2) |
+| MCP | None | Expose the tool registry as an MCP server, read tools first (Phase 7) |
+| Background jobs | Done (`scheduler.py`) | Compliance checks and reminders run here (Phase 6) |
+| Live push | One API process only | Shared across processes (Phase 7) |
+
+## 3. Target architecture
+
+```
+              person (employee, manager, recruiter, admin)
+                               │  chat
+                               ▼
+                    Supervisor (router)
+        rules classifier first; LLM classification if configured
+                               │  hands the turn to one specialist
+   ┌──────────┬──────────┬─────────┬────────────┬────────────┬─────────────┬──────────┬───────────┐
+   People     Time       Payroll   Recruitment  Onboarding   Performance   Policy     Analytics
+   (profile,  (attend.,  (self;    (existing    (new)        (new)         (RAG over  (read-only
+   directory) leave)     admin)    assistant)                              policies)   reports)
+   └──────────┴──────────┴─────────┴────────────┴────────────┴─────────────┴──────────┴───────────┘
+                               │  tool calls (role-checked twice)
+                               ▼
+                 services/*.py  (the same code the REST API uses)
+                               │
+             write tools → proposal → person confirms → service runs once → audit log
+
+   Background agents (scheduler jobs): Compliance checks · reminders · payroll variance · document expiry
+```
+
+Rules that every agent keeps (already true for the current assistant):
+
+1. A tool wraps an existing service function. No agent-only business logic.
+2. Identity comes from the session. A tool never takes a user or employee id for "who am I".
+3. Roles are checked when tools are offered and again when they run.
+4. Writes are proposals; only the proposer confirms; confirmation re-checks the account and re-validates the arguments.
+5. No salary, bank, identity-document data or other people's free text goes to an external LLM.
+6. Every specialist works without an LLM (rules path) for its most common questions, so the system works when the provider is down.
+
+## 4. Phases
+
+Sizes are relative: **S** ≈ a few days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks for one developer. Each phase ends with tests (backend and Vitest), a smoke test against a throwaway database, a code review, and a CLAUDE.md update, as the project already does.
+
+### Phase 0 — Close the open risks first (S–M)
+
+These are listed in CLAUDE.md under "Known open issues". Agents will act on top of these rules, so fix them before adding more agents.
+
+| Change | Why |
+|---|---|
+| Employee signup proves the email (emailed claim link or admin-issued invite) | Today anyone who knows a work email can claim that account. The assistant would then act as that employee. |
+| HR users can't approve their own leave; decide whether recruiters may approve leave at all | Approvals affect pay. |
+| Email HR invitations (SMTP already exists) | The admin copies links by hand today. |
+| Server-side pagination for `/recruitment/applications` and `/interviews` | Needed before the Recruitment specialist lists them. |
+| Document expiry reminder records partial sends correctly | The Compliance agent will build on this job. |
+| Update TECHNICAL_DOCUMENTATION.md's stack section to match section 1 of this plan | So the two documents stop contradicting each other. |
+
+**Done when:** each item has a regression test and is removed from "Known open issues".
+
+**Status:** implemented 2026-12-07; see [phases/PHASE_0.md](phases/PHASE_0.md) for what changed and how to test it. Decisions taken: employees prove their email by HR invitation *or* email verification; only administrators (and the direct manager) decide leave, never their own.
+
+### Phase 1 — Agent platform v2: real specialists (M)
+
+**Changes in `backend/app/services/agent/`:**
+
+- New `specialists.py`: an `AgentSpec` per specialist with a name, the tool domains it owns, the roles that may use it, a short system prompt, and a rules handler for the no-LLM path.
+- `supervisor.py`: routing returns a specialist, not just a domain. The specialist runs the turn with **only its own tools** (smaller prompt, fewer wrong tool choices). Follow-ups stay with the same specialist, as today.
+- Move today's tools into specialists: **People** (`search_people`, `headcount`), **Time** (leave + attendance tools), **Payroll** (`my_payslips`), **Documents** (`my_documents`), plus notifications as a shared tool.
+- **Recruitment specialist:** register `recruitment_agent.py` under the supervisor, for HR roles only. Keep its current endpoint working; the HR assistant page reaches it too. Move its tools onto the same `Tool` contract so it gets the confirmation flow.
+- **Evaluation set:** `backend/tests/agent_eval/` with ~100 real-style questions per role and the expected specialist and tool. It runs on the rules path in CI. Report routing accuracy.
+- Run traces record which specialist answered.
+
+**Done when:** every current assistant test passes unchanged; routing accuracy on the evaluation set ≥ 95%; recruitment questions are answered in the HR assistant instead of being pointed elsewhere.
+
+### Phase 2 — Policy specialist with RAG (M) → completes feature 11
+
+- **Ingest:** when a company policy is published or replaced in the documents module, extract its text (PyMuPDF is already used), split it into chunks (about 800 characters, with overlap), embed them with the configured embedding model, and store them in Pinecone under a `policies` namespace, tagged with the policy id and version. Remove old chunks when a version is replaced or archived. A scheduler job retries failed ingestion.
+- **Answer:** retrieve the top chunks for the question, answer **only from them**, and cite the policy name and version. If nothing relevant is found, say so and point to HR. Never invent a rule.
+- **Combine with data:** "How many casual leaves do I have and can I carry them over?" → balance from the Time specialist, the carry-over rule from the policy.
+- **Rules path (no LLM):** return the best-matching policy sections with links.
+- **Tests:** ingestion, version replacement, "no answer" behaviour, citation present, an employee can't retrieve a policy that isn't published to them.
+
+**Done when:** the 20 most common HR questions in the evaluation set are answered with a correct citation.
+
+### Phase 3 — Performance module and Performance specialist (L) → features 6 and 7
+
+**Module** (`services/performance.py`, `api/v1/performance.py`, pages for HR, managers and employees):
+
+- **Review cycles** (`review_cycles`): quarterly by default; states draft → goal setting → self review → manager review → calibration → released.
+- **Goals and KPIs** (`goals`): owner, title, measure, target, weight, due date, progress updates with history. The manager approves goals.
+- **Reviews** (`reviews`): self rating and comments, manager rating (1–5) and comments, final rating after HR calibration. An employee sees the manager's rating **only after release**.
+- **Growth over time:** each employee's rating and goal achievement per cycle, side by side (this is the proposal's "compare employee growth").
+- **Analytics:** rating distribution by department, completion rates per cycle.
+- **Notifications and jobs:** cycle opened, deadlines (scheduler job), review released.
+- **Access:** an employee sees their own; a manager sees direct reports; HR sees all. Ratings never go into a notification a recruiter could receive.
+
+**Performance specialist tools:** my goals and progress, propose a progress update, team review status (managers), propose a goal for approval, and **draft a review summary** from the employee's own goals and updates. The manager edits the draft; the agent never submits a rating.
+
+**Done when:** a full quarterly cycle can be run on screens and through the assistant; self-service shows goals and released reviews.
+
+### Phase 4 — Offers and onboarding, with the Onboarding specialist (L) → completes feature 2
+
+**Offers:**
+- An offer is created from an application at the `offer` stage: role, department, joining date, annual CTC. A preview of the salary structure reuses `payroll_rules.py`.
+- An admin approves it (offers contain pay). The offer letter PDF comes from a template, as payslips do.
+- The candidate gets a one-time link to accept or decline. The accepted letter is filed in documents as an admin-only offer letter (this answers the proposal's "offer letter cannot be found during an audit").
+
+**Onboarding:**
+- Accepting the offer creates the employee record from the candidate's details: no retyping, which is the proposal's feature-1 problem.
+- An onboarding checklist from a template per department: documents to upload (PAN, ID, bank), tasks for HR, IT and the manager, an owner and due date for each task.
+- A progress view for HR; reminders through notifications.
+
+**Onboarding specialist tools:** checklist status (new joiner, HR), propose marking a task done, list missing documents. A new joiner can ask "what do I still need to submit?".
+
+**Done when:** candidate → offer → accepted → employee record → checklist complete works end to end without retyping data.
+
+### Phase 5 — Overtime, analytics module and Analytics specialist (M–L) → features 3 and 9
+
+- **Overtime (attendance):** hours beyond the full-day hours on working days, and all hours on holidays and weekly offs, counted per month. An admin setting says whether overtime is recorded only or also paid (paid overtime feeds payroll as an earning).
+- **Reports:** attendance register and monthly summary as CSV (formula-injection safe, as the payroll CSV is).
+- **Analytics endpoints** (`services/analytics.py`, batched aggregations, each with a test):
+  - Hiring: funnel by stage, time to hire, source of applicants.
+  - Attendance: late and absent trends by department and month.
+  - Leave: utilisation by type and department.
+  - Payroll (admin only): cost by department and month.
+  - **Attrition:** exits ÷ average headcount per month and per year, by department, computed from employee records (no prediction).
+- **Dashboard:** these charts reuse `BarList` and the existing design; charts come only from real data.
+- **Analytics specialist:** read-only answers such as "attrition last quarter by department", with the numbers and the date range used. Payroll figures only for admins.
+
+**Done when:** the proposal's example ("CEO asks for attrition or attendance reports before a meeting") can be answered on the dashboard and through the assistant.
+
+### Phase 6 — Payroll specialist, Compliance agent, cloud storage (M–L)
+
+- **Payroll specialist (admin only):** explain a run's warnings; compare each payslip with the previous month and flag large changes (rule-based thresholds, e.g. net pay changed by more than 20%); propose creating or recalculating a draft run. **Finalizing stays on the screen**, never in chat. Salary values stay out of LLM prompts: the LLM sees counts and flags, and the figures are filled in by code after the reply is written.
+- **Compliance agent** (scheduler jobs, idempotent, notify the right people):
+  - documents expiring (exists) and required documents missing (PAN, bank details before payroll);
+  - attendance left incomplete and not corrected before month end;
+  - leave pending longer than N days;
+  - payroll tax rules older than the current financial year (the FY 2026-27 risk in CLAUDE.md);
+  - policy acknowledgements overdue.
+- **Cloud storage:** a storage interface in `services/documents.py` with the current local driver and an S3-compatible driver; signed download URLs; a migration script that copies existing files and checks their hashes.
+
+### Phase 7 — Integration and production hardening (M)
+
+- **MCP server:** expose the tool registry over MCP for internal clients, read tools first. Each call carries the person's token; the same role checks and proposals apply.
+- **Live push across processes** (MongoDB change streams on `notifications`, so no new dependency).
+- **Email** for leave decisions and onboarding tasks, using `email_notifications.py`.
+- **Long chats:** summarise older turns instead of dropping them.
+- **Security review** of all agent tools and new modules; load test of chat and analytics endpoints.
+- **Documentation:** README, TECHNICAL_DOCUMENTATION.md and CLAUDE.md describe the system as built.
+
+### Later, only with a reason
+
+- **LangGraph**, if the gate in section 5 is met.
+- **Predictive models** (attrition risk, hiring success), once there are 2+ years of real exits and hires, with a documented evaluation and human review of every prediction.
+- **Learning & development** module and agent, if it is added to the scope.
+
+## 5. Decisions
+
+1. **One specialist per turn** at first. Cross-area requests ("approve this offer and start onboarding") become a short sequence of proposals, each confirmed. This keeps every change visible to a person.
+2. **Tools stay thin.** If an agent needs a rule, the rule goes into the service, so the screens get it too.
+3. **The rules path stays.** Each specialist answers its top questions without an LLM; the evaluation set runs on it in CI.
+4. **No sensitive data to the LLM.** Where a reply needs salary figures, code fills them in after the LLM has written the text.
+5. **Analytics are computed, not predicted**, until there is real history to learn from.
+6. **LangGraph gate:** adopt it only if (a) workflows need to pause for days and resume across several agents (for example onboarding), and (b) doing that in the existing MongoDB records proves harder than the migration. Decide this at the start of Phase 4.
+
+## 6. Order and dependencies
+
+```
+Phase 0 (risks) ─► Phase 1 (specialists) ─┬─► Phase 2 (policy RAG)
+                                          ├─► Phase 3 (performance)
+                                          ├─► Phase 4 (offers + onboarding) ─► Phase 6 (payroll agent, compliance, storage)
+                                          └─► Phase 5 (overtime + analytics)
+                                                         all of the above ─► Phase 7 (hardening)
+```
+
+Phases 2, 3 and 5 don't depend on each other and can run in parallel with two developers. With one developer, do Phase 3 before Phase 4, because Performance completes two features (6 and 7) at once.
+
+## 7. Definition of done for the whole project
+
+- All 11 proposal features are marked **Done** in CLAUDE.md, each meeting the "Our Solution" text in the proposal.
+- The supervisor routes to 8 specialists (People, Time, Payroll, Recruitment, Onboarding, Performance, Policy, Analytics), plus the background Compliance agent.
+- Every role can do its common tasks through the assistant, with confirmation for every change.
+- Routing accuracy ≥ 95% on the evaluation set; policy answers carry citations.
+- "Known open issues" in CLAUDE.md has no security items.
+- Docker deployment, CI with backend, frontend and agent evaluation tests, and documentation that matches the code.

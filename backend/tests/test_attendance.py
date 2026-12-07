@@ -7,6 +7,7 @@ import pytest
 from app.core.database import get_database
 from app.models import AUDIT_LOGS
 from app.services import attendance as attendance_service
+from helpers import signup_employee
 
 PASSWORD = "employee-password-123"
 BASE = "/api/v1/attendance"
@@ -38,7 +39,7 @@ def _employee(client, admin_headers, email="asha@example.com", joined="2026-11-0
 
 
 def _login_as_employee(client, email="asha@example.com"):
-    response = client.post("/api/v1/auth/signup", json={"email": email, "password": PASSWORD, "account_type": "employee"})
+    response = signup_employee(client, email, PASSWORD)
     assert response.status_code == 201, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 

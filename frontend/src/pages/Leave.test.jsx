@@ -15,7 +15,7 @@ const balance = { leave_type: casual, year: 2026, entitled: 12, adjustments: 0, 
 const request = {
   id: "r-1", employee: { id: "e-1", employee_code: "EMP-0002", full_name: "Ravi Kumar" }, leave_type: casual,
   start_date: "2026-12-07", end_date: "2026-12-08", half_day: null, days: 2, reason: "Wedding", status: "pending",
-  applied_at: "2026-12-02T04:00:00Z", can_cancel: true
+  applied_at: "2026-12-02T04:00:00Z", can_cancel: true, can_decide: true
 };
 
 describe("Leave pages", () => {
@@ -52,7 +52,7 @@ describe("Leave pages", () => {
     }));
   });
 
-  it("lets HR approve a pending request", async () => {
+  it("lets an administrator approve a pending request", async () => {
     mocks.apiRequest.mockImplementation((path, options) => {
       if (path.startsWith("/leave/requests?")) return Promise.resolve({ items: [request], total: 1, page: 1, page_size: 25, counts: { pending: 1, approved: 0, rejected: 0, cancelled: 0 } });
       if (options?.method === "POST") return Promise.resolve({ ...request, status: "approved" });
@@ -62,5 +62,17 @@ describe("Leave pages", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledWith("/leave/requests/r-1/decision", { method: "POST", body: { decision: "approve", note: null } }));
     expect(mocks.toast.success).toHaveBeenCalledWith("Ravi Kumar's CL approved.");
+  });
+
+  it("shows recruiters who decides instead of approve buttons", async () => {
+    const waiting = { ...request, can_decide: false, can_cancel: true };
+    mocks.apiRequest.mockImplementation(path => {
+      if (path.startsWith("/leave/requests?")) return Promise.resolve({ items: [waiting], total: 1, page: 1, page_size: 25, counts: { pending: 1, approved: 0, rejected: 0, cancelled: 0 } });
+      return Promise.reject(new Error(`Unexpected ${path}`));
+    });
+    render(<MemoryRouter initialEntries={["/leave"]}><LeavePage /></MemoryRouter>);
+    expect(await screen.findByText("Waiting for the manager or an administrator")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 });

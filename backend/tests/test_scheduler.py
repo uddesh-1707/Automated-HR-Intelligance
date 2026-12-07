@@ -7,6 +7,7 @@ import pytest
 from app.core.database import get_database
 from app.models import AUDIT_LOGS, EMAIL_LOGS, EMPLOYEE_DOCUMENTS, INTERVIEW_PLANS, NOTIFICATIONS, USERS
 from app.services import scheduler
+from helpers import signup_employee
 
 NOW = datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc)
 TODAY = date(2026, 12, 2)
@@ -75,7 +76,7 @@ def _employee(client, admin_headers, email, name):
 
 def test_document_expiry_reminders_are_sent_once_and_respect_sensitive_types(client, admin_headers, db):
     asha = _employee(client, admin_headers, "asha@example.com", "Asha Rao")
-    account = client.post("/api/v1/auth/signup", json={"email": "asha@example.com", "password": "employee-password-123", "account_type": "employee"})
+    account = signup_employee(client, "asha@example.com", "employee-password-123")
     asha_user = account.json()["user"]["id"]
     admin = db[USERS].find_one({"email": "admin@example.com"})["_id"]
     recruiter = db[USERS].find_one({"email": "recruiter@example.com"})["_id"]
@@ -117,3 +118,33 @@ def test_a_failed_reminder_is_retried_next_time(client, admin_headers, db, monke
     assert scheduler.send_document_expiry_reminders(db, TODAY) == 0
     monkeypatch.undo()
     assert scheduler.send_document_expiry_reminders(db, TODAY) == 1
+
+
+def test_a_partly_delivered_reminder_retries_only_the_missed_people(client, admin_headers, db, monkeypatch):
+    asha = _employee(client, admin_headers, "asha@example.com", "Asha Rao")
+    asha_user = signup_employee(client, "asha@example.com", "employee-password-123").json()["user"]["id"]
+    db[EMPLOYEE_DOCUMENTS].insert_one(
+        {"_id": "d", "group_id": "d", "version": 1, "employee_id": asha["id"], "type": "ADDRESS", "title": "x", "status": "verified",
+         "expires_on": (TODAY + timedelta(days=5)).isoformat()}
+    )
+    real_notify = scheduler.notifications.notify
+
+    def employee_side_down(database, user_ids, *args, **kwargs):
+        return 0 if list(user_ids) == [asha_user] else real_notify(database, user_ids, *args, **kwargs)
+
+    monkeypatch.setattr(scheduler.notifications, "notify", employee_side_down)
+    assert scheduler.send_document_expiry_reminders(db, TODAY) == 1  # HR was told
+    hr_count = db[NOTIFICATIONS].count_documents({"type": "document_expiring", "user_id": {"$ne": asha_user}})
+    assert db[EMPLOYEE_DOCUMENTS].find_one({"_id": "d"})["expiry_reminder_retry"] == ["employee"]
+    monkeypatch.undo()
+    assert scheduler.send_document_expiry_reminders(db, TODAY) == 1  # now the employee
+    assert db[NOTIFICATIONS].count_documents({"type": "document_expiring", "user_id": asha_user}) == 1
+    assert db[NOTIFICATIONS].count_documents({"type": "document_expiring", "user_id": {"$ne": asha_user}}) == hr_count  # HR not told twice
+    assert scheduler.send_document_expiry_reminders(db, TODAY) == 0
+
+
+def test_expired_meeting_links_are_retired_by_the_scheduler(monkeypatch, db):
+    called = []
+    monkeypatch.setattr("app.services.meetings.expire_overdue_meetings", lambda database: called.append(database) or 3)
+    assert scheduler.expire_meetings(db) == 3 and called == [db]
+    assert "expire_meetings" in {job.name for job in scheduler.JOBS}

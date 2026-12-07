@@ -30,6 +30,7 @@ from app.models import (
     new_id,
 )
 from app.schemas import (
+    ApplicationPage,
     ApplicationRead,
     ApplicationReview,
     AssistantRequest,
@@ -750,20 +751,26 @@ def submit_public_application(
     )
 
 
-@router.get("/applications", response_model=list[ApplicationRead])
+@router.get("/applications", response_model=ApplicationPage)
 def list_applications(
     db: MongoDatabase,
     user: HRUser,
     search: str | None = Query(default=None, max_length=200),
+    # Candidates still in the running (not hired or rejected): what the interview scheduler lists.
+    active_only: bool = False,
+    page: int = Query(default=1, ge=1, le=10_000),
+    page_size: int = Query(default=25, ge=1, le=100),
     stage: str | None = Query(default=None, pattern="^(needs_review|screening|interview|offer|hired|rejected)$"),
     minimum_score: float | None = Query(default=None, ge=0, le=100),
     skill: str | None = Query(default=None, max_length=100),
     minimum_experience: float | None = Query(default=None, ge=0, le=80),
     education: str | None = Query(default=None, max_length=200),
-) -> list[ApplicationRead]:
+) -> ApplicationPage:
     filters: dict = {}
     if stage:
         filters["stage"] = stage
+    elif active_only:
+        filters["stage"] = {"$nin": ["hired", "rejected"]}
     if minimum_score is not None:
         filters["ats_score"] = {"$gte": minimum_score}
     if minimum_experience is not None:
@@ -786,10 +793,12 @@ def list_applications(
         filters["$or"] = [{"candidate_id": {"$in": candidate_ids}}, {"job_id": {"$in": job_ids}}]
     if skill and skill.strip():
         filters["candidate_skills"] = {"$in": [skill.strip().casefold()]}
-    applications = db[APPLICATIONS].find(filters).sort(
-        [("ats_score", -1), ("applied_at", -1)] if minimum_score is not None else [("applied_at", -1)]
+    order = [("ats_score", -1), ("applied_at", -1), ("_id", 1)] if minimum_score is not None else [("applied_at", -1), ("_id", 1)]
+    total = db[APPLICATIONS].count_documents(filters)
+    applications = db[APPLICATIONS].find(filters).sort(order).skip((page - 1) * page_size).limit(page_size)
+    return ApplicationPage(
+        items=[read_application(db, application) for application in applications], total=total, page=page, page_size=page_size,
     )
-    return [read_application(db, application) for application in applications]
 
 
 @router.get("/dashboard/summary")
@@ -822,7 +831,7 @@ def list_job_applications(
     skill: str | None = Query(default=None, max_length=100),
     minimum_experience: float | None = Query(default=None, ge=0, le=80),
     education: str | None = Query(default=None, max_length=200),
-) -> list[ApplicationRead]:
+) -> ApplicationPage:
     if db[JOBS].find_one({"_id": job_id}, {"_id": 1}) is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     query: dict = {"job_id": job_id}

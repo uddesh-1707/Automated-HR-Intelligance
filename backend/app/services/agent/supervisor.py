@@ -231,6 +231,8 @@ def _rules_leave(turn: Turn, message: str) -> str:
     request_id = REQUEST_ID.search(message)
     head = split_reason(message)[0].lower()
     decision = re.search(r"\b(approve|reject|decline)\b", head)
+    if decision and request_id and user.get("role") == "recruiter":
+        return "Only an administrator or the employee's manager can approve or reject leave, because it changes pay."
     if decision and request_id:
         args = {"request_id": request_id.group(1), "decision": "approve" if decision.group(1) == "approve" else "reject",
                 "note": split_reason(message)[1]}

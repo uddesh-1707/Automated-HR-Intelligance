@@ -48,6 +48,7 @@ def client(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
     monkeypatch.setattr(settings, "meeting_provider", "none")
     monkeypatch.setattr(settings, "agent_api_base_url", None)
     monkeypatch.setattr(settings, "smtp_host", None)
+    monkeypatch.setattr(settings, "email_backend", "smtp")  # a developer's EMAIL_BACKEND=console must not leak in
     monkeypatch.setattr(settings, "google_calendar_service_account_file", None)
 
     def override_get_database() -> Generator[Database, None, None]:

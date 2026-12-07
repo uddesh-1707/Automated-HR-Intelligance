@@ -19,7 +19,7 @@ export default function LeavePage() {
         <div>
           <div className="eyebrow">LEAVE MANAGEMENT</div>
           <h1>Leave<span className="heading-period">.</span></h1>
-          <p className="muted">Employees apply from self-service. Their manager or HR approves. Approved leave shows up in attendance, and unpaid leave counts as loss of pay.</p>
+          <p className="muted">Employees apply from self-service. Their manager or an administrator approves; nobody approves their own leave. Approved leave shows up in attendance, and unpaid leave counts as loss of pay.</p>
         </div>
       </div>
       <div className="view-tabs" role="tablist" aria-label="Leave views">
@@ -96,13 +96,18 @@ function Requests() {
         <RequestsTable
           requests={data.items}
           showEmployee
-          renderActions={item => item.status === "pending" ? (
+          renderActions={item => item.status === "pending" && item.can_decide ? (
             <div className="decision-row">
               <input aria-label={`Note for ${item.employee.full_name}`} placeholder="Note (required to reject)" value={notes[item.id] || ""} onChange={e => setNotes({ ...notes, [item.id]: e.target.value })} />
               <button className="button button-primary button-small" onClick={() => decide(item, "approve")}>Approve</button>
               <button className="button button-quiet button-small" onClick={() => decide(item, "reject")}>Reject</button>
             </div>
-          ) : item.can_cancel ? <button className="text-link danger-text" onClick={() => cancel(item)}>Cancel</button> : null}
+          ) : (
+            <>
+              {item.status === "pending" && <small className="muted">Waiting for the manager or an administrator</small>}
+              {item.can_cancel && <button className="text-link danger-text" onClick={() => cancel(item)}>Cancel</button>}
+            </>
+          )}
         />
       )}
       {pages > 1 && (

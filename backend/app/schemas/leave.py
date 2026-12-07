@@ -154,6 +154,7 @@ class LeaveRequestRead(BaseModel):
     cancelled_at: datetime | None = None
     cancel_reason: str | None = None
     can_cancel: bool = False  # for the person viewing it
+    can_decide: bool = False  # for the person viewing it: approve or reject
 
 
 class LeaveRequestPage(BaseModel):

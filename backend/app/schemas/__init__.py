@@ -16,10 +16,24 @@ class LoginRequest(BaseModel):
 class SignupRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
-    # "employee" accounts must match a current record in the employee directory.
     account_type: Literal["hr", "employee"] = "hr"
-    # Required for "hr" accounts: the one-time token from an administrator's invitation link.
+    # The one-time token from an invitation link: an administrator's (HR accounts) or HR's (employee accounts).
+    # Employees without a link use /auth/signup/verify-email instead.
     invite_token: str | None = Field(default=None, max_length=200)
+
+
+class SelfSignupStart(BaseModel):
+    """An employee starts signup without an invitation: a link is emailed to the work address."""
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+
+
+class SelfSignupConfirm(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+
+
+class MessageRead(BaseModel):
+    message: str
 
 
 class UserRead(BaseModel):
@@ -399,3 +413,17 @@ class InterviewRead(InterviewWrite):
     meeting_status: str | None = None
     meeting_url: str | None = None
     meeting_error: str | None = None
+
+
+class ApplicationPage(BaseModel):
+    items: list[ApplicationRead]
+    total: int
+    page: int
+    page_size: int
+
+
+class InterviewPage(BaseModel):
+    items: list[InterviewRead]
+    total: int
+    page: int
+    page_size: int

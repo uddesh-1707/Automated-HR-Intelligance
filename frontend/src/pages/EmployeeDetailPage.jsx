@@ -6,6 +6,7 @@ import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { useToast } from "../components/Toast";
 import PayrollProfilePanel from "../components/PayrollProfilePanel";
 import EmployeeDocumentsPanel from "../components/EmployeeDocumentsPanel";
+import InviteLinkCard from "../components/InviteLinkCard";
 import { todayIst } from "../services/attendanceOptions";
 import { EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, blankToNull, formatDate, formatMoney, label } from "../services/employeeOptions";
 
@@ -241,8 +242,65 @@ export default function EmployeeDetailPage() {
               ...(exited ? [["Exit date", formatDate(employee.date_of_exit)], ["Exit reason", employee.exit_reason]] : [])
             ].map(([name, value]) => <div className="metadata" key={name}><span>{name}</span><b>{value}</b></div>)}
           </section>
+          <SelfServiceAccess employee={employee} />
         </aside>
       </div>
     </div>
+  );
+}
+
+const INVITE_STATUS = { pending: "Invitation sent", used: "Joined", revoked: "Replaced by a newer link", expired: "Invitation expired" };
+
+// Whether this person can sign in to self-service, and a way for HR to invite them. Knowing someone's work email
+// isn't enough to claim their account: they need this link, or to verify the email themselves when signing up.
+function SelfServiceAccess({ employee }) {
+  const toast = useToast();
+  const [latest, setLatest] = useState(null);
+  const [created, setCreated] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const canInvite = !employee.has_account && employee.status !== "exited";
+
+  useEffect(() => {
+    setCreated(null);
+    setLatest(null);
+    if (!canInvite) return undefined;
+    let current = true;
+    apiRequest(`/employees/${employee.id}/invite`)
+      .then(result => { if (current) setLatest(result); })
+      .catch(() => { if (current) setLatest(null); });
+    return () => { current = false; };
+  }, [employee.id, canInvite]);
+
+  async function invite() {
+    setBusy(true);
+    try {
+      const result = await apiRequest(`/employees/${employee.id}/invite`, { method: "POST" });
+      setCreated(result);
+      setLatest(result);
+      toast.success(result.emailed ? `Invitation emailed to ${result.email}.` : "Invitation created. Copy the link and send it.");
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel side-card" aria-label="Self-service access">
+      <div className="eyebrow">SELF-SERVICE</div>
+      <div className="side-divider" />
+      {employee.has_account ? <p className="muted">Has an account and signs in with {employee.email}.</p>
+        : employee.status === "exited" ? <p className="muted">No account. People who have left can't be invited.</p>
+        : (
+          <>
+            <p className="muted">No account yet. Send a one-time signup link to {employee.email}.</p>
+            {latest && <div className="metadata"><span>Last invitation</span><b>{INVITE_STATUS[latest.status] || latest.status}</b></div>}
+            <button type="button" className="button button-small" disabled={busy} onClick={invite}>
+              {busy ? "Sending…" : latest?.status === "pending" ? "Send a new link" : "Invite to self-service"}
+            </button>
+            {created && <InviteLinkCard invite={created} />}
+          </>
+        )}
+    </section>
   );
 }

@@ -48,6 +48,21 @@ Scheduling proposals use Google Calendar and MongoDB interviewer/host availabili
 
 ## Technology Stack
 
+> **Stack as built (decided 2026-12-07, see `docs/MULTI_AGENT_HRMS_PLAN.md` section 1).** The rest of this section describes the original target design. Where it disagrees with this table, the table wins:
+>
+> | Area | Original target below | What the project uses |
+> |---|---|---|
+> | Backend | FastAPI | **FastAPI** + Pydantic v2 + PyMongo (synchronous) |
+> | Database | PostgreSQL + pgvector, Redis | **MongoDB** (one database, atomic counters, TTL indexes). No Redis. |
+> | Agent framework | LangGraph + LangChain | **In-house agent core** (`backend/app/services/agent/`): supervisor, role-checked tool registry, proposals a person confirms. LangGraph only if the gate in the plan's section 5 is met. |
+> | Vector store | Qdrant / Chroma | **Pinecone** (resumes today; a separate namespace for policies later). |
+> | LLM | Several providers | Any **OpenAI-compatible** chat-completions API, optional. Every assistant also works without one (rules path). |
+> | Agent writes | Agents execute actions | **Proposals confirmed by a person**, then the same service function as the REST API runs once, audited. |
+> | Background work | Celery + Redis | In-process **scheduler** (`app/services/scheduler.py`), jobs claimed in MongoDB so only one process runs each. |
+> | File storage | not specified | Local disk (`DOCUMENT_STORAGE_DIR`); an S3-compatible driver is planned. |
+> | Frontend | React | **React 18 + Vite 6 + React Router 7**, plain CSS design tokens. |
+> | Predictions, sentiment analysis | ML models, Slack/email mood scoring | **Computed reports only**; no sentiment analysis of employees' messages. |
+
 ### Backend Infrastructure
 
 #### Core Framework

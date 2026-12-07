@@ -61,4 +61,26 @@ describe("EmployeeDetailPage", () => {
     expect(screen.queryByLabelText("Annual salary")).toBeNull();
     expect(screen.getByText("Restricted")).toBeTruthy();
   });
+  it("invites an employee without an account to self-service and shows the link", async () => {
+    const base = mocks.apiRequest.getMockImplementation();
+    mocks.apiRequest.mockImplementation((path, options) => {
+      if (path === "/employees/emp-1/invite" && options?.method === "POST") {
+        return Promise.resolve({ id: "inv-1", email: "asha@example.com", role: "employee", status: "pending", signup_url: "http://localhost:5173/signup?invite=t&email=asha%40example.com&type=employee", emailed: false, email_error: "Email isn't set up, so copy the link and send it yourself." });
+      }
+      if (path === "/employees/emp-1/invite") return Promise.resolve(null);
+      return base(path, options);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite to self-service" }));
+    expect(await screen.findByLabelText("Invitation link")).toHaveTextContent("type=employee");
+    expect(mocks.apiRequest).toHaveBeenCalledWith("/employees/emp-1/invite", { method: "POST" });
+  });
+
+  it("says when the employee already has an account", async () => {
+    const base = mocks.apiRequest.getMockImplementation();
+    mocks.apiRequest.mockImplementation((path, options) => path === "/employees/emp-1" ? Promise.resolve({ ...employee, has_account: true }) : base(path, options));
+    renderPage();
+    expect(await screen.findByText("Has an account and signs in with asha@example.com.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invite to self-service" })).not.toBeInTheDocument();
+  });
 });

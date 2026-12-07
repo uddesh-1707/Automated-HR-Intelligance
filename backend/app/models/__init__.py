@@ -30,7 +30,8 @@ PAYSLIPS = "payslips"
 EMPLOYEE_DOCUMENTS = "employee_documents"
 POLICIES = "policies"
 POLICY_ACKNOWLEDGEMENTS = "policy_acknowledgements"
-HR_INVITES = "hr_invites"
+HR_INVITES = "hr_invites"  # HR (recruiter) and employee account invitations, told apart by "role"
+SIGNUP_VERIFICATIONS = "signup_verifications"
 NOTIFICATIONS = "notifications"
 SCHEDULER_JOBS = "scheduler_jobs"
 AGENT_CONVERSATIONS = "agent_conversations"
@@ -114,6 +115,11 @@ def create_indexes(db: Database) -> None:
     db[EMPLOYEE_HISTORY].create_index([("employee_id", 1), ("created_at", -1)])
     db[HR_INVITES].create_index("token_hash", unique=True)
     db[HR_INVITES].create_index([("email", 1), ("created_at", -1)])
+    db[HR_INVITES].create_index([("employee_id", 1), ("created_at", -1)])
+    db[SIGNUP_VERIFICATIONS].create_index("token_hash", unique=True)
+    db[SIGNUP_VERIFICATIONS].create_index("email")
+    # Pending self-signups hold a password hash: MongoDB deletes them once the link expires.
+    db[SIGNUP_VERIFICATIONS].create_index("expires_at", expireAfterSeconds=0)
     db[NOTIFICATIONS].create_index([("user_id", 1), ("created_at", -1)])
     db[NOTIFICATIONS].create_index([("user_id", 1), ("read_at", 1)])
     db[NOTIFICATIONS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # keep 90 days

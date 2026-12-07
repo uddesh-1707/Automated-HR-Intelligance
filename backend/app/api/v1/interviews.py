@@ -10,12 +10,12 @@ from app.api.deps import HRUser
 from app.core.config import settings
 from app.core.database import MongoDatabase
 from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEWS, JOBS, PROGRESSION_OVERRIDES, new_id
-from app.schemas import InterviewOutcomeUpdate, InterviewRead, InterviewWrite, InterviewRoundConfig
+from app.schemas import InterviewOutcomeUpdate, InterviewPage, InterviewRead, InterviewWrite, InterviewRoundConfig
 from app.services.google_calendar import CalendarNotConfigured, CalendarUnavailable, GoogleCalendar
 from app.services.pipeline import sync_pipeline_from_interview
 from app.services.evaluation_links import revoke_tokens
 from app.services.interview_notifications import notify_interview
-from app.services.meetings import expire_overdue_meetings, invalidate_meeting
+from app.services.meetings import invalidate_meeting
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -66,6 +66,19 @@ def _email_status(db: Database, interview_id: str) -> str | None:
     return "not_configured" if all(item == "not_configured" for item in statuses) else "failed"
 
 
+def _meeting_link_live(interview: dict) -> bool:
+    """A created meeting whose link hasn't expired. The scheduler retires expired meetings every few minutes;
+    until it does, the link is already hidden here."""
+    if interview.get("meeting_status") != "created":
+        return False
+    expires = interview.get("meeting_expires_at")
+    if expires is None:
+        return True
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires > datetime.now(timezone.utc)
+
+
 def serialize_interview(db: Database, interview: dict) -> InterviewRead:
     application = db[APPLICATIONS].find_one({"_id": interview["application_id"]})
     candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) if application else None
@@ -97,7 +110,7 @@ def serialize_interview(db: Database, interview: dict) -> InterviewRead:
         job_title=job["title"],
         pipeline_status=application.get("pipeline_status"),
         meeting_status=interview.get("meeting_status"),
-        meeting_url=interview.get("meeting_url") if interview.get("meeting_status") == "created" else None,
+        meeting_url=interview.get("meeting_url") if _meeting_link_live(interview) else None,
         meeting_error=interview.get("meeting_error"),
         email_status=_email_status(db, interview["_id"]),
     )
@@ -118,17 +131,22 @@ def validate_interview(data: InterviewWrite) -> None:
         raise HTTPException(status_code=422, detail="Add a location for an onsite interview.")
 
 
-@router.get("", response_model=list[InterviewRead])
+@router.get("", response_model=InterviewPage)
 def list_interviews(
     db: MongoDatabase,
     user: HRUser,
     upcoming_only: bool = Query(default=False),
-) -> list[InterviewRead]:
-    expire_overdue_meetings(db)
+    page: int = Query(default=1, ge=1, le=10_000),
+    page_size: int = Query(default=25, ge=1, le=100),
+) -> InterviewPage:
+    # Expired meetings are retired by the "expire_meetings" scheduler job, not here: a list request must not wait
+    # on calls to the meeting provider.
     query: dict = {}
     if upcoming_only:
         query = {"status": "scheduled", "starts_at": {"$gte": datetime.now(timezone.utc)}}
-    return [serialize_interview(db, item) for item in db[INTERVIEWS].find(query).sort("starts_at", 1)]
+    total = db[INTERVIEWS].count_documents(query)
+    rows = db[INTERVIEWS].find(query).sort([("starts_at", 1), ("_id", 1)]).skip((page - 1) * page_size).limit(page_size)
+    return InterviewPage(items=[serialize_interview(db, item) for item in rows], total=total, page=page, page_size=page_size)
 
 
 @router.get("/applications/{application_id}", response_model=list[InterviewRead])

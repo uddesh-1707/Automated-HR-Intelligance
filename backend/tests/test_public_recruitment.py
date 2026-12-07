@@ -74,8 +74,8 @@ def test_public_job_publish_form_and_duplicate_application(client, admin_headers
     )
     assert duplicate.status_code == 409
     app_list = client.get("/api/v1/recruitment/applications", headers=admin_headers)
-    assert len(app_list.json()) == 1
-    assert app_list.json()[0]["matching_status"] == "pending"
+    assert app_list.json()["total"] == 1
+    assert app_list.json()["items"][0]["matching_status"] == "pending"
 
 
 def test_public_application_rejects_draft_closed_and_expired_jobs(client, admin_headers):

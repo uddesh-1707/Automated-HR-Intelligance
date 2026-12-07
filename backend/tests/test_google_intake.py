@@ -67,7 +67,7 @@ def test_google_intake_rejects_duplicates_and_unreadable_files(client, admin_hea
         resume_content_type="application/rtf",
     )
     assert client.post(endpoint, headers=headers, json=unsupported).status_code == 415
-    assert len(client.get("/api/v1/recruitment/applications", headers=admin_headers).json()) == 1
+    assert len(client.get("/api/v1/recruitment/applications", headers=admin_headers).json()["items"]) == 1
 
 
 def test_google_intake_queues_processing_exactly_once(client, admin_headers, monkeypatch):

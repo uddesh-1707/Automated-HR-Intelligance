@@ -31,6 +31,7 @@ HR_ROLES = frozenset({"admin", "recruiter"})
 EMPLOYEE = frozenset({"employee"})
 HR = HR_ROLES
 EVERYONE = HR_ROLES | EMPLOYEE
+LEAVE_DECIDERS = frozenset({"admin", "employee"})  # recruiters can't decide leave (it changes pay); managers are employees
 
 Domain = Literal["leave", "attendance", "people", "documents", "payroll", "notifications"]
 
@@ -323,8 +324,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
          ApplyLeaveArgs, apply_leave, summarize_apply_leave),
     Tool("cancel_my_leave", "leave", "Propose cancelling one of the signed-in employee's own leave requests. Needs confirmation.", EMPLOYEE, "write",
          RequestIdArgs, cancel_my_leave, summarize_cancel),
-    Tool("decide_leave", "leave", "Propose approving or rejecting a pending leave request (managers: direct reports; HR: anyone). "
-         "Rejections need a note. Needs confirmation.", EVERYONE, "write", DecideArgs, decide_leave, summarize_decide),
+    Tool("decide_leave", "leave", "Propose approving or rejecting a pending leave request (managers: direct reports; administrators: anyone but themselves). "
+         "Rejections need a note. Needs confirmation.", LEAVE_DECIDERS, "write", DecideArgs, decide_leave, summarize_decide),
     Tool("my_attendance_today", "attendance", "Today's attendance for the signed-in employee.", EMPLOYEE, "read", NoArgs, my_attendance_today),
     Tool("my_attendance_month", "attendance", "Monthly attendance summary (present, absent, late, LOP) for the signed-in employee.",
          EMPLOYEE, "read", MonthArgs, my_attendance_month),

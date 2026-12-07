@@ -7,6 +7,7 @@ import pytest
 from app.core.config import settings
 from app.core.database import get_database
 from app.services import attendance as attendance_service
+from helpers import signup_employee
 
 PDF = b"%PDF-1.4 synthetic test document"
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -33,7 +34,7 @@ def _login(client, email, password="test-password-123"):
 
 
 def _employee_auth(client, email="asha@example.com"):
-    response = client.post("/api/v1/auth/signup", json={"email": email, "password": PASSWORD, "account_type": "employee"})
+    response = signup_employee(client, email, PASSWORD)
     assert response.status_code == 201, response.text
     return {"Authorization": "Bearer " + response.json()["access_token"]}
 

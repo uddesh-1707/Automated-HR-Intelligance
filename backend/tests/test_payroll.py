@@ -18,6 +18,7 @@ from app.services.payroll_rules import (
     rupees,
     salary_structure,
 )
+from helpers import signup_employee
 
 SETTINGS = PayrollSettings()
 NEW, OLD = SETTINGS.tax_rules["new"], SETTINGS.tax_rules["old"]
@@ -175,8 +176,7 @@ def test_finalize_rules_and_employee_payslips(client, admin_headers):
     employee = _employee(client, admin_headers, "asha@example.com", "Asha Rao")
     _profile(client, admin_headers, employee["id"], pan=None)  # missing PAN only matters when TDS is due
     _present_all_month(client, employee["id"], "2026-11")
-    headers = {"Authorization": "Bearer " + client.post("/api/v1/auth/signup", json={
-        "email": "asha@example.com", "password": PASSWORD, "account_type": "employee"}).json()["access_token"]}
+    headers = {"Authorization": "Bearer " + signup_employee(client, "asha@example.com", PASSWORD).json()["access_token"]}
 
     november = _run(client, admin_headers, "2026-11")
     assert client.get("/api/v1/me/payslips", headers=headers).json()["items"] == []  # drafts are invisible to employees
@@ -262,8 +262,7 @@ def test_payroll_is_admin_only(client, admin_headers):
     for path in ("/api/v1/payroll/runs", "/api/v1/payroll/settings"):
         assert client.get(path, headers=recruiter_auth).status_code == 403
     _employee(client, admin_headers, "asha@example.com", "Asha Rao")
-    employee_auth = {"Authorization": "Bearer " + client.post("/api/v1/auth/signup", json={
-        "email": "asha@example.com", "password": PASSWORD, "account_type": "employee"}).json()["access_token"]}
+    employee_auth = {"Authorization": "Bearer " + signup_employee(client, "asha@example.com", PASSWORD).json()["access_token"]}
     assert client.get("/api/v1/payroll/runs", headers=employee_auth).status_code == 403
 
 
@@ -273,8 +272,7 @@ def test_employee_cannot_download_someone_elses_payslip(client, admin_headers):
     run = _run(client, admin_headers, "2026-11")
     client.post(f"/api/v1/payroll/runs/{run['id']}/finalize", json={"acknowledge_warnings": True}, headers=admin_headers)
     ravi_slip = next(s for s in run["payslips"] if s["full_name"] == "Ravi Kumar")
-    asha = {"Authorization": "Bearer " + client.post("/api/v1/auth/signup", json={
-        "email": "asha@example.com", "password": PASSWORD, "account_type": "employee"}).json()["access_token"]}
+    asha = {"Authorization": "Bearer " + signup_employee(client, "asha@example.com", PASSWORD).json()["access_token"]}
     assert client.get(f"/api/v1/me/payslips/{ravi_slip['id']}/pdf", headers=asha).status_code == 404
 
 

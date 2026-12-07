@@ -103,15 +103,20 @@ def reset_stuck_records(db: Database, now: datetime | None = None) -> dict[str, 
 def send_document_expiry_reminders(db: Database, today: date | None = None) -> int:
     """Remind the employee and HR once per document version that expires within the next 30 days.
 
-    Identity and bank documents only reach administrators on the HR side, as everywhere else.
+    Identity and bank documents only reach administrators on the HR side, as everywhere else. The employee and HR
+    are two audiences: if one of them couldn't be told (a database hiccup), only that audience is retried on the next
+    run (``expiry_reminder_retry``), so nobody is reminded twice and nobody is skipped.
     """
     today = today or today_ist()
     soon = (today + timedelta(days=EXPIRY_NOTICE_DAYS)).isoformat()
     documents = list(db[EMPLOYEE_DOCUMENTS].find(
         {"status": {"$in": ["pending", "verified"]}, "expires_on": {"$ne": None, "$gte": today.isoformat(), "$lte": soon}},
-        {"_id": 1, "employee_id": 1, "type": 1, "title": 1, "expires_on": 1, "expiry_reminder_for": 1},
+        {"_id": 1, "employee_id": 1, "type": 1, "title": 1, "expires_on": 1, "expiry_reminder_for": 1, "expiry_reminder_retry": 1},
     ))
-    documents = [d for d in documents if d.get("expiry_reminder_for") != d["expires_on"]]
+    documents = [
+        d for d in documents
+        if d.get("expiry_reminder_for") != d["expires_on"] or d.get("expiry_reminder_retry")
+    ]
     if not documents:
         return 0
     employees = {
@@ -127,29 +132,59 @@ def send_document_expiry_reminders(db: Database, today: date | None = None) -> i
         if employee is None or employee.get("status") not in CURRENT_STATUSES:
             continue
         # Claim first, so two workers (or a rerun) never send the same reminder twice.
-        claimed = db[EMPLOYEE_DOCUMENTS].update_one(
-            {"_id": doc["_id"], "expiry_reminder_for": {"$ne": doc["expires_on"]}},
-            {"$set": {"expiry_reminder_for": doc["expires_on"]}},
-        )
+        if doc.get("expiry_reminder_for") != doc["expires_on"]:
+            audiences = ["employee", "hr"]
+            claimed = db[EMPLOYEE_DOCUMENTS].update_one(
+                {"_id": doc["_id"], "expiry_reminder_for": {"$ne": doc["expires_on"]}},
+                {"$set": {"expiry_reminder_for": doc["expires_on"], "expiry_reminder_retry": []}},
+            )
+        else:
+            audiences = list(doc["expiry_reminder_retry"])
+            claimed = db[EMPLOYEE_DOCUMENTS].update_one(
+                {"_id": doc["_id"], "expiry_reminder_for": doc["expires_on"], "expiry_reminder_retry": doc["expiry_reminder_retry"]},
+                {"$set": {"expiry_reminder_retry": []}},
+            )
         if not claimed.modified_count:
             continue
         doc_type = DOCUMENT_TYPES.get(doc.get("type"))
         label = doc_type.name if doc_type else (doc.get("title") or "A document")
         sensitive = bool(doc_type and doc_type.sensitive)
-        delivered = notifications.notify(
-            db, [employee.get("user_id")], "document_expiring", "One of your documents expires soon",
-            f"{label} expires on {doc['expires_on']}. Upload a renewed copy before then.", "/",
-        )
-        delivered += notifications.notify(
-            db, admins if sensitive else hr, "document_expiring",
-            f"{employee.get('full_name', 'An employee')}'s document expires soon",
-            f"{label} expires on {doc['expires_on']}.", "/documents?view=expiring",
-        )
-        if not delivered:  # nothing was stored (e.g. the database hiccuped): release the claim so the next run retries
-            db[EMPLOYEE_DOCUMENTS].update_one({"_id": doc["_id"], "expiry_reminder_for": doc["expires_on"]}, {"$unset": {"expiry_reminder_for": ""}})
-            continue
-        sent += 1
+        failed, delivered = [], 0
+        if "employee" in audiences and employee.get("user_id"):  # no account: nobody to tell, not a failure
+            stored = notifications.notify(
+                db, [employee["user_id"]], "document_expiring", "One of your documents expires soon",
+                f"{label} expires on {doc['expires_on']}. Upload a renewed copy before then.", "/",
+            )
+            delivered += stored
+            if not stored:
+                failed.append("employee")
+        hr_recipients = admins if sensitive else hr
+        if "hr" in audiences and hr_recipients:
+            stored = notifications.notify(
+                db, hr_recipients, "document_expiring",
+                f"{employee.get('full_name', 'An employee')}'s document expires soon",
+                f"{label} expires on {doc['expires_on']}.", "/documents?view=expiring",
+            )
+            delivered += stored
+            if not stored:
+                failed.append("hr")
+        if failed:  # nothing was stored for these people: the next run tries them again
+            db[EMPLOYEE_DOCUMENTS].update_one(
+                {"_id": doc["_id"], "expiry_reminder_for": doc["expires_on"]}, {"$set": {"expiry_reminder_retry": failed}},
+            )
+        if delivered:
+            sent += 1
     return sent
+
+
+# --- Job: retire expired meeting links -----------------------------------------------------------
+
+def expire_meetings(db: Database) -> int:
+    """Meeting links have a lifetime; retire expired ones (calls the meeting provider, so it runs here rather than
+    while HR waits for the interview list)."""
+    from app.services.meetings import expire_overdue_meetings  # imported lazily: pulls in the meeting providers
+
+    return expire_overdue_meetings(db)
 
 
 # --- Scheduling ----------------------------------------------------------------------------------
@@ -167,6 +202,7 @@ class Job:
 JOBS = (
     Job("reset_stuck_records", timedelta(minutes=5), reset_stuck_records),
     Job("document_expiry_reminders", timedelta(hours=6), send_document_expiry_reminders),
+    Job("expire_meetings", timedelta(minutes=5), expire_meetings),
     Job("agent_actions_sweep", timedelta(minutes=5), lambda db: _sweep_agent_actions(db)),
 )
 

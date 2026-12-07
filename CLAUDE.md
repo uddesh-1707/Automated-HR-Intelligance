@@ -57,8 +57,8 @@ Never create test accounts in the real `peopleflow` database.
 | Role | How it is created | Can access |
 |------|-------------------|------------|
 | `admin` | At startup, when `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) are both set in `.env` | Everything, including salaries |
-| `recruiter` | **Invite-only.** An admin creates an invitation on the Team access page (`POST /auth/invites`), which gives a one-time link (`/signup?invite=…&email=…`, valid `HR_INVITE_EXPIRY_DAYS`, default 7). Signup with "I'm on the HR team" (`account_type: "hr"`, the API default) needs that `invite_token` and the invited email; anything else is 403. Only a hash of the token is stored (`hr_invites`). | All HR screens except salaries and leave balance adjustments |
-| `employee` | Signup with "I'm an employee" (`account_type: "employee"`). **The email must match a current employee record** that has no account yet. The account is linked both ways (`users.employee_id` and `employees.user_id`). | Only `/api/v1/me/*`: their own profile and own salary (they can edit their phone number), their own attendance (check in, check out, monthly calendar) their own leave (balances, apply, cancel) and their own **finalized** payslips (view, PDF download). **Managers** (employees with direct reports) can also approve or reject their direct reports' leave through `/me/leave/team-requests`. |
+| `recruiter` | **Invite-only.** An admin creates an invitation on the Team access page (`POST /auth/invites`), which gives a one-time link (`/signup?invite=…&email=…`, valid `HR_INVITE_EXPIRY_DAYS`, default 7). Signup with "I'm on the HR team" (`account_type: "hr"`, the API default) needs that `invite_token` and the invited email; anything else is 403. The link is emailed when email is set up and always shown once to copy. Only a hash of the token is stored (`hr_invites`). | All HR screens except salaries, payroll and leave decisions (they see leave requests and can cancel pending ones) |
+| `employee` | For a current employee record with no account yet, and **only with proof that the work email is theirs**: (1) an **HR invitation** from the employee's page (`POST /employees/{id}/invite`, link `/signup?invite=…&email=…&type=employee`, emailed and shown once; signup with `account_type: "employee"` + `invite_token`), or (2) **email verification**: `POST /auth/signup/verify-email` stores the request in `signup_verifications` and emails `/verify-email?token=…` (valid `SIGNUP_VERIFICATION_EXPIRY_HOURS`, default 24); `POST /auth/signup/verify-email/confirm` creates the account. The reply never says whether the email is in the directory. Employee signup without an invite is 403. The account is linked both ways (`users.employee_id` and `employees.user_id`) in `services/employee_accounts.py`. | Only `/api/v1/me/*`: their own profile and own salary (they can edit their phone number), their own attendance (check in, check out, monthly calendar) their own leave (balances, apply, cancel) and their own **finalized** payslips (view, PDF download). **Managers** (employees with direct reports) can also approve or reject their direct reports' leave through `/me/leave/team-requests`. |
 
 - When an employee is exited, their account gets `disabled: True`. Login then returns 403 and existing tokens return 401.
 - The frontend picks the layout by role in `App.jsx`: `EmployeeLayout` + `MyProfilePage` for employees, `AppLayout` for HR. HR paths redirect employees back to `/`.
@@ -100,12 +100,14 @@ Never create test accounts in the real `peopleflow` database.
 
 ## Feature status (proposal's 11 features)
 
+The plan for finishing the features and the specialist agents, phase by phase, is in `docs/MULTI_AGENT_HRMS_PLAN.md`. Each finished phase gets `docs/phases/PHASE_<n>.md` (what changed, how to test it by hand); the run/test workflow and how the agents work are in `docs/RUN_AND_TEST.md`. Keep both current. It also records which parts of `TECHNICAL_DOCUMENTATION.md` are adopted, changed or dropped.
+
 | # | Feature | Status | Where |
 |---|---------|--------|-------|
 | 1 | Employee management | **Done.** Directory, departments, profiles, managers, exit, change history, admin-only salary. | `api/v1/employees.py`, `services/employees.py`, `pages/Employees*.jsx` |
 | 2 | Recruitment and onboarding | Recruitment done (jobs, applications, interviews, evaluations, email drafts). Offers and onboarding **not started.** | `recruitment.py`, `interviews.py`, … |
 | 3 | Attendance | **Done.** Web check-in/check-out (no biometric devices). Late, half-day and absent rules (admin-editable, default 9:30 start, Monday–Friday). Holiday calendar. HR daily register and monthly summary. HR corrections with a reason (audited). LOP and paid days for payroll. | `api/v1/attendance.py`, `services/attendance.py`, `api/v1/self_service.py`, `pages/AttendancePage.jsx`, `pages/EmployeeAttendancePage.jsx`, `pages/MyAttendancePage.jsx`, `components/AttendanceCalendar.jsx` |
-| 4 | Leave management | **Done.** Indian default types (CL 12, SL 12, EL 15, ML 182 calendar days, LWP unlimited and unpaid), admin-editable. Pro-rated yearly balances and HR adjustments. Employee applies with a live day count; the manager or HR approves or rejects (rejecting needs a note); cancellation rules. Approved leave shows in attendance (`on_leave` / `half_day_leave`): paid leave is not LOP, unpaid leave is. | `api/v1/leave.py`, `services/leave.py`, `api/v1/self_service.py`, `pages/LeavePage.jsx`, `pages/MyLeavePage.jsx`, `components/LeaveTables.jsx` |
+| 4 | Leave management | **Done.** Indian default types (CL 12, SL 12, EL 15, ML 182 calendar days, LWP unlimited and unpaid), admin-editable. Pro-rated yearly balances and HR adjustments. Employee applies with a live day count; the direct manager or an administrator approves or rejects (rejecting needs a note; nobody decides their own request; recruiters can't decide); cancellation rules. Approved leave shows in attendance (`on_leave` / `half_day_leave`): paid leave is not LOP, unpaid leave is. | `api/v1/leave.py`, `services/leave.py`, `api/v1/self_service.py`, `pages/LeavePage.jsx`, `pages/MyLeavePage.jsx`, `components/LeaveTables.jsx` |
 | 5 | Payroll (PF, tax, payslip PDF) | **Done (admin-only).** Indian rules: salary structure from CTC, PF, ESI, professional tax by state, TDS (new and old regime). Monthly runs (draft → finalized) from attendance paid days, warnings to acknowledge, CSV export, payslip PDF. Employees see finalized payslips. See "Payroll rules" below. | `api/v1/payroll.py`, `services/payroll.py`, `services/payroll_rules.py`, `services/payslip_pdf.py`, `pages/PayrollPage.jsx`, `pages/MyPayslipsPage.jsx`, `components/PayrollProfilePanel.jsx` |
 | 6 | Performance | Not started | — |
 | 7 | Employee self-service | **Mostly done.** Employee signup and sign-in, own profile and salary, edit own phone, own attendance, own leave, team leave approvals for managers, own payslips, own documents and policy acknowledgements. Next: performance and notifications. | `api/v1/self_service.py`, `pages/MyProfilePage.jsx`, `components/EmployeeLayout.jsx` |
@@ -116,22 +118,16 @@ Never create test accounts in the real `peopleflow` database.
 
 ## Known open issues (fix when touching nearby code)
 
-- Recruiters can still approve leave, which affects pay (balance adjustments are admin-only since 2026-12-05).
-- Invitations are not emailed yet: the admin copies the link from the Team access page.
 - Resume scoring (`ats_score` and the shortlist assessment) uses parsed resume values, not what the applicant typed on the form. The candidate record keeps the applicant's values.
 - Leave notifications are in-app only (bell + live push), not email yet. SMTP is available in `services/email_notifications.py`.
 - Live push reaches connections on the same API process only; other processes pick notifications up on the bell's 60-second poll.
 - Leave carry-forward is done by hand: HR adds an adjustment at the start of the year. The "sandwich rule" (counting a weekend between two leave days) is not applied.
 - **Payroll tax rules are FY 2025-26 (Budget 2025).** Check them against the current Budget before finalizing FY 2026-27 months; they are editable only through `PATCH /payroll/settings` (the UI shows them read-only).
 - Payroll does not yet do: full and final settlement (leave encashment, gratuity, notice recovery), arrears, bonuses or reimbursements, Form 16, PF/ESI challan files, surcharge marginal relief, women's PT exemptions, or a bank transfer file.
-- **Employee signup does not verify the email address.** Anyone who knows a current employee's work email can claim that account first. Fix with an emailed claim link or an admin-issued employee invitation.
-- HR users can approve their own leave requests.
 - Deleting an application or job leaves its Zoom meetings and Pinecone vectors behind. A meeting invalidation that fails is not retried.
-- Recruitment lists (`/recruitment/applications`, `/interviews`) have no server-side pagination, and `GET /interviews` can wait on outbound meeting-provider calls.
 - Cancelling an interview sends no email. An attachment left out of an email is not recorded. The email idempotency key skips a reschedule back to an earlier time (A → B → A).
 - Shortlist rows go stale after a candidate is hired or rejected; rerunning matching overwrites HR's edits to the candidate. The LLM's "quote from the resume" check can be gamed by text in the resume.
 - A public application updates the existing candidate record before the application itself is saved.
-- The document expiry reminder is marked as sent even if only some recipients were notified.
 - The `/security-review` skill needs a git remote (`origin/HEAD`). It fails in this repository until one is added.
 
 ## Attendance rules (reference)
@@ -181,13 +177,14 @@ Never create test accounts in the real `peopleflow` database.
 - **Notifications** (`notifications` collection, kept 90 days by a TTL index): `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read-all`, `POST /notifications/{id}/read` (own only, 404 otherwise). Every role uses them.
 - **Live push:** WebSocket `/api/v1/notifications/stream`. The client sends `{"type": "auth", "token": ...}` as the first message (never in the URL), within 10 seconds. Connections from another site's `Origin` and from disabled accounts are refused (close code 1008). The server closes the connection when the token expires; the bell reconnects with backoff and also polls every 60 seconds.
 - **Who is told what:**
-  - Leave applied: the employee's manager (if they have an account), otherwise all HR users.
+  - Leave applied: the employee's manager (if they have an account), otherwise administrators.
   - Leave approved, rejected or cancelled by someone else: the employee.
   - A document expires within 30 days (once per document and expiry date): the employee and HR. Identity and bank documents go to administrators only.
   - An interview plan confirmation was interrupted: the HR user who confirmed it.
 - **Background jobs** (`app/services/scheduler.py`, started in `main.py` lifespan, off with `SCHEDULER_ENABLED=false`):
   - `reset_stuck_records` (every 5 min): emails left in `sending` for 15+ minutes become `unknown` (never `sent`, never retried automatically, as for an ambiguous SMTP failure). Plan confirmations left in `confirming` for 2+ hours become `failed` (a long confirmation is never cut short); HR prepares the plan again (people already booked are skipped). Both are audited.
-  - `document_expiry_reminders` (every 6 h): see above. A document's `expiry_reminder_for` records the date it was reminded for.
+  - `document_expiry_reminders` (every 6 h): see above. A document's `expiry_reminder_for` records the date it was reminded for; if only some audiences were reached, `expiry_reminder_retry` lists the rest and the next run retries them.
+  - `expire_meetings` (every 5 min): retires interview meeting links past `MEETING_LINK_EXPIRY_HOURS` (moved off `GET /interviews`).
 
 ## HR assistant (agent core, reference)
 
@@ -201,6 +198,15 @@ Never create test accounts in the real `peopleflow` database.
 
 ## Changelog
 
+- **2026-12-07:** Phase 0 of the plan (close open risks). Details and manual test steps: `docs/phases/PHASE_0.md`; run/test workflow: `docs/RUN_AND_TEST.md`.
+  - Employee signup needs proof of the work email: an HR invitation from the employee's page, or email verification (`signup_verifications`, TTL). Same reply for any email; 60-second resend cooldown. `has_account` on employee records.
+  - Leave decisions: administrators or the direct manager only; nobody decides their own request; recruiters can't decide or cancel approved leave; `can_decide` on requests; the assistant's `decide_leave` tool is no longer offered to recruiters. Without a manager, admins are notified.
+  - HR and employee invitations are emailed (`emailed`, `email_error` in the reply). `EMAIL_BACKEND=console` logs emails for local testing.
+  - `/recruitment/applications` (`active_only`) and `/interviews` are paginated (`items`, `total`, `page`, `page_size`); meeting expiry moved to the `expire_meetings` job.
+  - Document expiry reminders retry the audiences that were not reached.
+  - `TECHNICAL_DOCUMENTATION.md` opens its stack section with a "Stack as built" table.
+  - Checked with an HTTP smoke test against `peopleflow_smoke` (21/21, console email).
+  - Tests: backend 221, frontend 53.
 - **2026-12-07:** Design-system redesign (look modelled on asklionel.tech; no feature or API changes):
   - `styles.css` now imports `styles/base.css` (tokens), `components.css`, `shell.css`, `features.css`, `responsive.css`. The old rules and the earlier "Redesign" override block were replaced. A script checked that every class used in the JSX still has a rule; the progression-override form and HR assistant prompts got styles they never had.
   - Look: black surfaces, white type, hairline rules, square corners, one blue accent (`#2b8bff`) for the active item, links and focus. Archivo (headings, body) and Geist Mono (labels, codes, dates) are bundled from npm (`@fontsource-variable/*`, imported in `main.jsx`), with no runtime font request. The selected item (menu, tabs, chips) is inverted: white with black text. Motion uses short steps (0.16 s / 0.36 s) and is off under `prefers-reduced-motion`.

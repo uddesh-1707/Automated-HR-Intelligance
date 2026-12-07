@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.services import attendance as attendance_service
+from helpers import signup_employee
 
 PASSWORD = "employee-password-123"
 ME = "/api/v1/me/leave"
@@ -24,7 +25,7 @@ def _employee(client, admin_headers, email, name, joined="2025-06-01", **extra):
 
 
 def _account(client, email):
-    response = client.post("/api/v1/auth/signup", json={"email": email, "password": PASSWORD, "account_type": "employee"})
+    response = signup_employee(client, email, PASSWORD)
     assert response.status_code == 201, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
@@ -305,3 +306,53 @@ def test_simultaneous_applications_cannot_overbook(client, admin_headers, monkey
     monkeypatch.setattr(leave_service, "_balances", original)
     balance = {b["leave_type"]["code"]: b for b in client.get(f"{ME}/balances", headers=headers).json()}["CL"]
     assert balance["available"] == 0 and balance["pending"] == 1  # only the other request remains
+
+
+def _recruiter_auth(client):
+    token = client.post("/api/v1/auth/login", json={"email": "recruiter@example.com", "password": "test-password-123"}).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_only_administrators_decide_leave_from_the_hr_side(client, admin_headers, asha):
+    """Leave changes pay, so recruiters see requests but can't decide them or cancel approved leave."""
+    recruiter = _recruiter_auth(client)
+    request = _apply(client, asha[1], _types(client, asha[1])["CL"]["id"], "2026-12-07").json()
+    listed = {i["id"]: i for i in client.get(f"{HR}/requests", headers=recruiter).json()["items"]}
+    assert listed[request["id"]]["can_decide"] is False and listed[request["id"]]["can_cancel"] is True  # pending: may withdraw
+    assert {i["id"]: i for i in client.get(f"{HR}/requests", headers=admin_headers).json()["items"]}[request["id"]]["can_decide"] is True
+
+    refused = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=recruiter)
+    assert refused.status_code == 403 and "administrator" in refused.json()["detail"]
+    approved = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=admin_headers)
+    assert approved.status_code == 200 and approved.json()["can_decide"] is False
+
+    listed = {i["id"]: i for i in client.get(f"{HR}/requests", headers=recruiter).json()["items"]}
+    assert listed[request["id"]]["can_cancel"] is False
+    cancel = client.post(f"{HR}/requests/{request['id']}/cancel", json={"reason": "Mistake"}, headers=recruiter)
+    assert cancel.status_code == 403 and "administrator" in cancel.json()["detail"]
+    assert client.post(f"{HR}/requests/{request['id']}/cancel", json={"reason": "Mistake"}, headers=admin_headers).status_code == 200
+
+
+def test_nobody_decides_their_own_leave(client, admin_headers, asha, db_from_client):
+    db = db_from_client
+    # The administrator is also in the directory (same work email). A request on that record is their own.
+    admin_record = _employee(client, admin_headers, "admin@example.com", "Admin Person")
+    request = _apply(client, asha[1], _types(client, asha[1])["CL"]["id"], "2026-12-07").json()
+    db["leave_requests"].update_one({"_id": request["id"]}, {"$set": {"employee_id": admin_record["id"]}})
+    listed = {i["id"]: i for i in client.get(f"{HR}/requests", headers=admin_headers).json()["items"]}
+    assert listed[request["id"]]["can_decide"] is False
+    refused = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=admin_headers)
+    assert refused.status_code == 403 and "your own" in refused.json()["detail"]
+    # A manager can't decide their own request through the team endpoint either.
+    lead = _employee(client, admin_headers, "lead@example.com", "Lead Person")
+    lead_auth = _account(client, "lead@example.com")
+    own = _apply(client, lead_auth, _types(client, lead_auth)["CL"]["id"], "2026-12-08").json()
+    assert client.post(f"{ME}/team-requests/{own['id']}/decision", json={"decision": "approve"}, headers=lead_auth).status_code == 403
+    assert lead["id"] == own["employee"]["id"]
+
+
+@pytest.fixture
+def db_from_client(client):
+    from app.core.database import get_database
+
+    return next(client.app.dependency_overrides[get_database]())

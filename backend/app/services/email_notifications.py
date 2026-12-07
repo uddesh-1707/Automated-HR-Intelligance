@@ -1,8 +1,11 @@
+import logging
 import smtplib
 import socket
 from email.message import EmailMessage
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class EmailNotConfigured(RuntimeError):
@@ -21,6 +24,13 @@ class EmailNotSent(EmailDeliveryError):
     """Failed before the message was handed over (connection, TLS or login): nothing was sent, so a retry is safe."""
 
 
+def email_enabled() -> bool:
+    """Whether send_email can deliver anything (SMTP configured, or the development console backend)."""
+    if settings.email_backend == "console":
+        return True
+    return bool(settings.smtp_host and settings.smtp_from_email)
+
+
 def send_email(
     *,
     recipient: str,
@@ -29,6 +39,16 @@ def send_email(
     message_id: str,
     attachments: list[tuple[str, bytes, str]] | None = None,
 ) -> None:
+    if settings.email_backend == "console":
+        if any(ch in recipient for ch in "\r\n"):
+            raise EmailNotSent("The recipient address is invalid, so nothing was sent.")
+        # Development only: the message (and any one-time link in it) goes to the log instead of a mailbox.
+        logger.warning(
+            "EMAIL (console backend, not sent)\nTo: %s\nSubject: %s\n\n%s%s",
+            recipient, " ".join(subject.split()), body,
+            f"\n[{len(attachments)} attachment(s) not shown]" if attachments else "",
+        )
+        return
     if not settings.smtp_host or not settings.smtp_from_email:
         raise EmailNotConfigured("Email sending is disabled. Configure SMTP_HOST and SMTP_FROM_EMAIL.")
     message = EmailMessage()

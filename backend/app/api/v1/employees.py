@@ -15,7 +15,9 @@ from app.schemas.employees import (
     EmployeeSummary,
     EmployeeUpdate,
 )
+from app.schemas.invites import InviteCreated, InviteRead
 from app.services import employees as service
+from app.services import invites as invite_service
 
 router = APIRouter()
 
@@ -87,3 +89,16 @@ def exit_employee(employee_id: str, data: EmployeeExit, db: MongoDatabase, user:
 @router.get("/{employee_id}/history", response_model=list[EmployeeHistoryEntry])
 def employee_history(employee_id: str, db: MongoDatabase, user: HRUser) -> list[EmployeeHistoryEntry]:
     return service.employee_history(db, employee_id, user)
+
+
+@router.get("/{employee_id}/invite", response_model=InviteRead | None)
+def latest_invite(employee_id: str, db: MongoDatabase, user: HRUser) -> dict | None:
+    """The newest self-service invitation for this employee, if any."""
+    service.get_employee(db, employee_id, user)  # 404 when the record doesn't exist
+    return invite_service.latest_employee_invite(db, employee_id)
+
+
+@router.post("/{employee_id}/invite", response_model=InviteCreated, status_code=status.HTTP_201_CREATED)
+def invite_employee(employee_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    """Send (or re-send) a one-time self-service signup link. An earlier open link stops working."""
+    return invite_service.create_employee_invite(db, employee_id, user)

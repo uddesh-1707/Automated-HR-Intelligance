@@ -291,13 +291,13 @@ def test_confirmed_plan_updates_status_schedule_and_sends_each_email_once(client
     assert "shortlisted for Technical Interview 2" in candidate_mail["body"]
 
     applications = {
-        item["id"]: item for item in client.get("/api/v1/recruitment/applications", headers=admin_headers).json()
+        item["id"]: item for item in client.get("/api/v1/recruitment/applications", headers=admin_headers).json()["items"]
     }
     assert applications[chosen]["pipeline_status"] == "Shortlisted for Technical Interview 2"
     assert applications[chosen]["stage"] == "interview"
     assert applications[other]["pipeline_status"] == "Not selected after Technical Interview 1"
 
-    schedule = [item for item in client.get("/api/v1/interviews", headers=admin_headers).json() if item["round_id"] == "technical-2"]
+    schedule = [item for item in client.get("/api/v1/interviews", headers=admin_headers).json()["items"] if item["round_id"] == "technical-2"]
     assert len(schedule) == 1
     assert schedule[0]["candidate_email"] == "chosen@example.com"
     assert schedule[0]["email_status"] == "sent"
@@ -370,7 +370,7 @@ def test_job_deletion_requires_confirmation_for_applications_and_cleans_up(clien
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["deleted_applications"] == 1
     assert client.get(f"/api/v1/recruitment/jobs/{job_id}", headers=admin_headers).status_code == 404
-    assert client.get("/api/v1/recruitment/applications", headers=admin_headers).json() == []
+    assert client.get("/api/v1/recruitment/applications", headers=admin_headers).json()["total"] == 0
     assert client.delete(f"/api/v1/recruitment/jobs/{job_id}", headers=admin_headers).status_code == 404
 
 
@@ -511,7 +511,7 @@ def test_plan_uses_recorded_outcomes_and_confirmation_creates_invited_event(
         f"/api/v1/interviews/scheduling-plans/{plan['plan_id']}/confirm",
         headers=admin_headers,
     ).json()["counts"]["scheduled"] == 1
-    scheduled = client.get("/api/v1/interviews", headers=admin_headers).json()
+    scheduled = client.get("/api/v1/interviews", headers=admin_headers).json()["items"]
     assert sum(item.get("round_id") == "technical-2" for item in scheduled) == 1
     reschedule_plan = client.post(
         "/api/v1/interviews/scheduling-plans",
@@ -529,7 +529,7 @@ def test_plan_uses_recorded_outcomes_and_confirmation_creates_invited_event(
     )
     assert moved.status_code == 200
     assert moved.json()["counts"]["scheduled"] == 1
-    assert len([item for item in client.get("/api/v1/interviews", headers=admin_headers).json() if item.get("round_id") == "technical-2"]) == 1
+    assert len([item for item in client.get("/api/v1/interviews", headers=admin_headers).json()["items"] if item.get("round_id") == "technical-2"]) == 1
 
 
 def test_unavailable_calendar_does_not_create_events_and_ambiguous_round_asks(
@@ -612,7 +612,7 @@ def test_progression_override_is_explicit_audited_and_revocable(client, admin_he
         },
     )
     assert override.status_code == 201, override.text
-    assert client.get("/api/v1/interviews", headers=admin_headers).json()[0]["outcome"] == "failed"
+    assert client.get("/api/v1/interviews", headers=admin_headers).json()["items"][0]["outcome"] == "failed"
     plan = client.post(
         "/api/v1/interviews/scheduling-plans",
         headers=admin_headers,
@@ -636,3 +636,45 @@ def test_progression_override_is_explicit_audited_and_revocable(client, admin_he
     assert result.json()["counts"]["scheduled"] == 0
     assert result.json()["items"][0]["status"] == "ineligible"
     assert result.json()["items"][0]["reason"].startswith("The progression override")
+
+
+def test_application_and_interview_lists_are_paginated(client, admin_headers):
+    job_id = create_job(client, admin_headers)
+    ids = [create_application(client, job_id, f"p{n}@example.com", f"Person {n}") for n in range(5)]
+    first = client.get("/api/v1/recruitment/applications", params={"page_size": 2}, headers=admin_headers).json()
+    second = client.get("/api/v1/recruitment/applications", params={"page_size": 2, "page": 2}, headers=admin_headers).json()
+    assert first["total"] == 5 and first["page_size"] == 2 and len(first["items"]) == 2 and len(second["items"]) == 2
+    assert not {i["id"] for i in first["items"]} & {i["id"] for i in second["items"]}
+    assert client.get("/api/v1/recruitment/applications", params={"page_size": 101}, headers=admin_headers).status_code == 422
+
+    # "active_only" leaves out people who were hired or rejected (what the interview scheduler lists).
+    from app.core.database import get_database
+
+    next(client.app.dependency_overrides[get_database]())["applications"].update_one({"_id": ids[0]}, {"$set": {"stage": "rejected"}})
+    active = client.get("/api/v1/recruitment/applications", params={"active_only": "true"}, headers=admin_headers).json()
+    assert active["total"] == 4 and ids[0] not in {i["id"] for i in active["items"]}
+
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    for n, application in enumerate(ids[1:4]):
+        created = client.post("/api/v1/interviews", headers=admin_headers, json={
+            "application_id": application, "starts_at": (start + timedelta(hours=n)).isoformat(), "timezone": "Asia/Kolkata",
+            "interview_type": "video", "interviewers": ["Riley"], "location": "https://meet.example.com/room",
+        })
+        assert created.status_code == 201, created.text
+    page = client.get("/api/v1/interviews", params={"page_size": 2}, headers=admin_headers).json()
+    assert page["total"] == 3 and len(page["items"]) == 2
+    starts = [i["starts_at"] for i in page["items"]]
+    assert starts == sorted(starts)  # soonest first
+    assert client.get("/api/v1/interviews", params={"page": 2, "page_size": 2}, headers=admin_headers).json()["items"][0]["candidate_name"] == "Person 3"
+
+
+def test_an_expired_meeting_link_is_hidden_before_the_scheduler_retires_it():
+    now = datetime.now(timezone.utc)
+    live = {"meeting_status": "created", "meeting_expires_at": now + timedelta(hours=1)}
+    expired = {"meeting_status": "created", "meeting_expires_at": now - timedelta(minutes=1)}
+    naive_expired = {"meeting_status": "created", "meeting_expires_at": (now - timedelta(minutes=1)).replace(tzinfo=None)}
+    assert interview_routes._meeting_link_live(live) is True
+    assert interview_routes._meeting_link_live(expired) is False
+    assert interview_routes._meeting_link_live(naive_expired) is False
+    assert interview_routes._meeting_link_live({"meeting_status": "created"}) is True
+    assert interview_routes._meeting_link_live({"meeting_status": "expired"}) is False

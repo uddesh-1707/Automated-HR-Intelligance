@@ -12,6 +12,7 @@ from app.services.agent import actions as action_service
 from app.services.agent import supervisor
 from app.services.agent.tools import TOOLS, tools_for
 from app.services.llm import LLMProviderError, LLMResponse, ToolCall
+from helpers import signup_employee
 
 PASSWORD = "employee-password-123"
 CHAT = "/api/v1/agent/chat"
@@ -45,7 +46,7 @@ def _employee(client, admin_headers, email, name, **extra):
 
 
 def _account(client, email):
-    response = client.post("/api/v1/auth/signup", json={"email": email, "password": PASSWORD, "account_type": "employee"})
+    response = signup_employee(client, email, PASSWORD)
     assert response.status_code == 201, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
@@ -341,3 +342,13 @@ def test_llm_budget_bad_arguments_and_fallback_keeps_a_proposal(client, team, db
 
 def _call_raw(name, arguments):
     return LLMResponse(content="", tool_calls=[ToolCall(id="raw", name=name, arguments=arguments)])
+
+
+def test_recruiters_are_not_offered_leave_decisions(client, admin_headers, recruiter_headers, team, db):
+    recruiter = db[USERS].find_one({"_id": "recruiter-id"})
+    admin = db[USERS].find_one({"_id": "admin-id"})
+    assert "decide_leave" not in {tool.name for tool in tools_for(recruiter)}
+    assert "decide_leave" in {tool.name for tool in tools_for(admin)}
+    assert "hr_pending_leave" in {tool.name for tool in tools_for(recruiter)}  # they can still see the queue
+    reply = _chat(client, recruiter_headers, "approve 0123456789abcdef01234567")["reply"]
+    assert "administrator" in reply and "Confirm" not in reply

@@ -132,6 +132,7 @@ class EmployeeRead(BaseModel):
     compensation: Compensation | None = None
     compensation_visible: bool = False
     direct_report_count: int = 0
+    has_account: bool = False  # whether the employee has signed up for self-service
     created_at: datetime
     updated_at: datetime
 
