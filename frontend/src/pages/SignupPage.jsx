@@ -50,7 +50,11 @@ export default function SignupPage() {
 
   return (
     <div className="auth-page">
-      <div className="auth-visual"><div className="brand brand-light"><span className="brand-mark">H</span><span>HRMS Automated Intelligence<small>PEOPLE WORKSPACE</small></span></div><div className="auth-quote"><div className="eyebrow eyebrow-light">ONE PLACE FOR YOUR WORK LIFE</div><h1>Make room for<br /><em>good people.</em></h1><p>Employees keep their details current. HR keeps hiring and people data together.</p><div className="auth-feature-list"><span>✓ Your own profile, always up to date</span><span>✓ Salary visible only to you and administrators</span><span>✓ Hiring and people records for HR</span></div></div><div className="auth-foot">A thoughtful way to work with people.</div></div>
+      <div className="auth-visual"><div className="brand brand-light"><span className="brand-mark">H</span><span>HRMS Automated Intelligence<small>PEOPLE WORKSPACE</small></span></div><div className="auth-quote"><h1>Employees sign up with their work email. HR joins by invitation.</h1><p>An employee account needs the email HR already has in the employee directory. An HR account needs the invitation code from an administrator's link.</p>
+          <ul className="auth-role-list">
+            <li><b>Employees</b><span>Your own profile, attendance, leave and payslips. Your salary is visible only to you and administrators.</span></li>
+            <li><b>HR team</b><span>Hiring and people records</span></li>
+          </ul></div></div>
       <main className="auth-panel"><div className="auth-form-wrap"><div className="eyebrow">CREATE ACCOUNT</div><h2>Create your account</h2>
         <div className="account-switch" role="radiogroup" aria-label="Account type">
           {Object.entries(ACCOUNT_TYPES).map(([value, item]) => (

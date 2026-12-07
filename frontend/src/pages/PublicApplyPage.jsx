@@ -56,13 +56,13 @@ export default function PublicApplyPage() {
     <div className="public-page">
       <div className="public-brand"><span className="brand-mark">H</span> HRMS Automated Intelligence <small>CAREERS</small></div>
       <div className="public-layout">
-        <header className="public-job-header"><div className="eyebrow">CAREER OPPORTUNITY</div><h1>{job.title}</h1><div className="public-job-meta">{job.department && <span>{job.department}</span>}{job.location && <span>{job.location}</span>}{job.employment_type && <span>{job.employment_type}</span>}{job.minimum_experience != null && <span>{job.minimum_experience}+ years experience</span>}</div>
+        <header className="public-job-header"><div className="eyebrow">OPEN POSITION</div><h1>{job.title}</h1><div className="public-job-meta">{job.department && <span>{job.department}</span>}{job.location && <span>{job.location}</span>}{job.employment_type && <span>{job.employment_type}</span>}{job.minimum_experience != null && <span>{job.minimum_experience}+ years experience</span>}</div>
           {job.description && <p className="public-job-description">{job.description}</p>}
           {job.responsibilities?.length > 0 && <div className="public-requirements"><h3>What you’ll do</h3><ul>{job.responsibilities.map(item => <li key={item}>{item}</li>)}</ul></div>}
           {job.required_skills?.length > 0 && <div className="public-requirements"><h3>Required skills</h3><div className="skill-pills">{job.required_skills.map(skill => <span key={skill}>{skill}</span>)}</div></div>}
           {job.deadline && <div className="public-deadline">Applications close {new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeZone: job.timezone }).format(new Date(job.deadline))} <span>{job.timezone}</span></div>}
         </header>
-        <main className="public-card apply-card"><div className="eyebrow">YOUR APPLICATION</div><h2>Let’s get to know you.</h2><p className="muted">A few details to help us start the conversation.</p>
+        <main className="public-card apply-card"><div className="eyebrow">YOUR APPLICATION</div><h2>Apply for this role</h2><p className="muted">Fill in your details and attach your resume (PDF or DOCX).</p>
           {(pastDeadline || beforeOpening) ? <div className="public-closed"><b>{pastDeadline ? "Applications are closed" : "Applications aren’t open yet"}</b><p>{pastDeadline ? "The deadline for this role has passed." : `Applications open ${new Date(job.opening_date).toLocaleString(undefined, { timeZone: job.timezone })} (${job.timezone}).`}</p></div> :
             <form className="public-form" onSubmit={submit}>
               <ErrorMessage>{error}</ErrorMessage>

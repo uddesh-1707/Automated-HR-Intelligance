@@ -191,7 +191,7 @@ export default function InterviewRoundEditor({ jobs, onSaved }) {
 
   return (
     <section className="panel round-config-panel">
-      <div className="panel-heading"><div><div className="eyebrow">JOB-SPECIFIC WORKFLOW</div><h2>Configure interview rounds</h2><p className="muted">Set prerequisites, interviewers, duration, and working hours for each job.</p></div></div>
+      <div className="panel-heading"><div><div className="eyebrow">INTERVIEW ROUNDS</div><h2>Configure interview rounds</h2><p className="muted">Set prerequisites, interviewers, duration, and working hours for each job.</p></div></div>
       <label className="round-job-select">Job<select value={jobId} onChange={event => chooseJob(event.target.value)}><option value="">Choose a job</option>{jobs.map(job => <option key={job.id} value={job.id}>{job.title}</option>)}</select></label>
       {error && <ErrorMessage>{error}</ErrorMessage>}
       {notice && <div className="alert alert-success" role="status"><span>✓</span>{notice}</div>}

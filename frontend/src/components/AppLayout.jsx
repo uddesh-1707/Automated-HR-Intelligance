@@ -1,13 +1,26 @@
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/api";
+import { pageTitle } from "../services/navigation";
 import RecruitmentAssistant from "./RecruitmentAssistant";
 import NotificationBell from "./NotificationBell";
+
+function hrNavGroups(isAdmin) {
+  return [
+    { items: [{ to: "/", icon: "◫", label: "Overview" }] },
+    { label: "HIRING", items: [{ to: "/recruitment", icon: "♙", label: "Recruitment" }, { to: "/interviews", icon: "◷", label: "Interviews" }] },
+    { label: "PEOPLE", items: [{ to: "/employees", icon: "♟", label: "People" }, { to: "/attendance", icon: "◴", label: "Attendance" }, { to: "/leave", icon: "☂", label: "Leave" }, { to: "/documents", icon: "▤", label: "Documents" }] },
+    { label: "TOOLS", items: [{ to: "/assistant", icon: "✧", label: "HR assistant" }] },
+    ...(isAdmin ? [{ label: "ADMIN", items: [{ to: "/payroll", icon: "₹", label: "Payroll" }, { to: "/team", icon: "✉", label: "Team access" }] }] : []),
+  ];
+}
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const navGroups = hrNavGroups(user?.role === "admin");
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [jobs, setJobs] = useState([]);
   const [jobsError, setJobsError] = useState("");
@@ -37,26 +50,22 @@ export default function AppLayout() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">H</span><span>HRMS Automated Intelligence<small>HR WORKSPACE</small></span></div>
-        <div className="nav-label">WORKSPACE</div>
-        <nav>
-          <NavLink to="/" end><span>◫</span> Overview</NavLink>
-          <NavLink to="/recruitment"><span>♙</span> Recruitment</NavLink>
-          <NavLink to="/interviews"><span>◷</span> Interviews</NavLink>
-          <NavLink to="/employees"><span>♟</span> People</NavLink>
-          <NavLink to="/attendance"><span>◴</span> Attendance</NavLink>
-          <NavLink to="/leave"><span>☂</span> Leave</NavLink>
-          <NavLink to="/documents"><span>▤</span> Documents</NavLink>
-          <NavLink to="/assistant"><span>✧</span> HR assistant</NavLink>
-          {user?.role === "admin" && <NavLink to="/payroll"><span>₹</span> Payroll</NavLink>}
-          {user?.role === "admin" && <NavLink to="/team"><span>✉</span> Team access</NavLink>}
+        <nav aria-label="Main">
+          {navGroups.map(group => (
+            <div className="nav-group" key={group.label || "home"}>
+              {group.label && <div className="nav-label">{group.label}</div>}
+              {group.items.map(item => <NavLink key={item.to} to={item.to} end={item.to === "/"} title={item.label}><span aria-hidden="true">{item.icon}</span> {item.label}</NavLink>)}
+            </div>
+          ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="privacy-note"><span>✦</span><div><b>Private by design</b><small>Candidate data is visible to your HR team only.</small></div></div>
-          <div className="user-card"><div className="avatar">{user?.email?.[0]?.toUpperCase() || "H"}</div><div className="user-info"><b>{user?.email}</b><small>{user?.role === "admin" ? "Administrator" : "HR recruiter"}</small></div><button className="icon-button" title="Sign out" onClick={signOut}>↗</button></div>
+          <div className="privacy-note"><span>✦</span><div><b>Who sees candidate data</b><small>Candidate data is visible to your HR team only.</small></div></div>
+          <div className="user-card"><div className="avatar">{user?.email?.[0]?.toUpperCase() || "H"}</div><div className="user-info"><b>{user?.email}</b><small>{user?.role === "admin" ? "Administrator" : "HR recruiter"}</small></div></div>
+          <button type="button" className="sign-out-button" title="Sign out" onClick={signOut}><span aria-hidden="true">⇥</span><span className="sign-out-label">Sign out</span></button>
         </div>
       </aside>
       <main className="main-shell">
-        <header className="topbar"><span className="breadcrumb">People operations <i>/</i> HR workspace</span><div className="topbar-user"><span className="status-dot" /> All systems normal<NotificationBell /></div></header>
+        <header className="topbar"><span className="breadcrumb">HR workspace <i>/</i> <b>{pageTitle(location.pathname, navGroups, { "/google-forms": "Application intake" })}</b></span><div className="topbar-user"><NotificationBell /></div></header>
         <div className="page-content"><Outlet /></div>
       </main>
       <div className="assistant-widget" role="complementary" aria-label="Recruitment assistant launcher">

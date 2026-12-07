@@ -138,7 +138,7 @@ export default function CandidatesPage() {
   }
   return (
     <div>
-      <div className="page-heading"><div><div className="eyebrow">TALENT & PEOPLE</div><h1>Recruitment<span className="heading-period">.</span></h1><p className="muted">A considered pipeline for every person who applies.</p></div><Link className="button button-primary" to="/google-forms">Application intake <span>↗</span></Link></div>
+      <div className="page-heading"><div><div className="eyebrow">HIRING</div><h1>Recruitment</h1><p className="muted">Job postings, applications and resume shortlisting.</p></div><Link className="button button-primary" to="/google-forms">Application intake <span>↗</span></Link></div>
       <ErrorMessage>{error}</ErrorMessage>
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
       <section className="panel job-create-panel">

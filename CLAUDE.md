@@ -15,7 +15,7 @@ PeopleFlow / "HRMS Automated Intelligence" is a digital HRMS. It started as a re
   - `models/__init__.py`: collection-name constants and `create_indexes()`.
   - `security.py`: password hashing, JWT, and role helpers such as `can_view_compensation`.
   - `api/deps.py`: `CurrentUser` (any signed-in user), `AdminUser`, `HRUser` (admin + recruiter), `EmployeeUser` (employee self-service).
-- **Frontend:** React 18 + Vite + React Router 6, plain CSS dark theme (`frontend/src/styles.css`), in `frontend/src`.
+- **Frontend:** React 18 + Vite 6 + React Router 7 (imported from `react-router-dom`), Vitest 5 (needs Node ≥ 22.12), plain CSS dark theme (`frontend/src/styles.css` → `frontend/src/styles/*.css`), in `frontend/src`.
   - `pages/`, `components/`
   - `services/api.js`: `apiRequest(path, { method, body })`.
   - `context/AuthContext.jsx`: `useAuth()`.
@@ -96,7 +96,7 @@ Never create test accounts in the real `peopleflow` database.
     - Tests pin time by monkeypatching the service's `_now`.
 13. **Notifications:** tell people about events with `app.services.notifications.notify(db, user_ids, type, title, body, link)` **after** the change is saved. It never raises. Recipient helpers: `hr_user_ids(db, roles=...)`, `user_id_for_employee(db, employee_id)`. Never put sensitive data (salary, identity or bank document details) in a notification that a recruiter could receive.
 14. **Background jobs:** add a `Job(name, every, run)` to `JOBS` in `app/services/scheduler.py`. Jobs run in a worker thread, are claimed in MongoDB (`scheduler_jobs`) so only one process runs each, and must be idempotent. Tests call job functions directly; the loop never runs in tests.
-15. **UI:** reuse the existing classes (`page-heading`, `panel`, `metric-grid`, `list-panel`, `table-wrap`, `badge`, `form-grid`, `detail-grid`, `side-card`, `metadata`). Add new CSS at the end of `styles.css` under a `/* <Module> */` comment.
+15. **UI:** reuse the existing classes (`page-heading`, `panel`, `metric-grid`, `list-panel`, `table-wrap`, `badge`, `form-grid`, `detail-grid`, `side-card`, `metadata`, `bar-list` via `components/BarList.jsx`). CSS lives in `frontend/src/styles/` (`styles.css` only imports it): colours, fonts and motion are tokens in `base.css`, so use `var(--…)` and never hard-code colours. Add new module CSS at the end of `features.css` under a `/* <Module> */` comment; breakpoints go in `responsive.css`. Status badges get their colour from a tone group in `components.css` (`--tone`: positive, warning, negative, info, muted): add a new status class to the right group.
 
 ## Feature status (proposal's 11 features)
 
@@ -200,6 +200,24 @@ Never create test accounts in the real `peopleflow` database.
 - **UI:** floating ✦ launcher in `EmployeeLayout`; HR page `/assistant` (nav "HR assistant"). Action cards with Confirm / Cancel.
 
 ## Changelog
+
+- **2026-12-07:** Design-system redesign (look modelled on asklionel.tech; no feature or API changes):
+  - `styles.css` now imports `styles/base.css` (tokens), `components.css`, `shell.css`, `features.css`, `responsive.css`. The old rules and the earlier "Redesign" override block were replaced. A script checked that every class used in the JSX still has a rule; the progression-override form and HR assistant prompts got styles they never had.
+  - Look: black surfaces, white type, hairline rules, square corners, one blue accent (`#2b8bff`) for the active item, links and focus. Archivo (headings, body) and Geist Mono (labels, codes, dates) are bundled from npm (`@fontsource-variable/*`, imported in `main.jsx`), with no runtime font request. The selected item (menu, tabs, chips) is inverted: white with black text. Motion uses short steps (0.16 s / 0.36 s) and is off under `prefers-reduced-motion`.
+  - Badges are outlined mono labels coloured by tone groups; attendance cells and legend swatches share the same tones.
+  - Charts from real counts only (`components/BarList.jsx`): the dashboard shows the share of all applications waiting for review and at the interview stage; the People page shows headcount by department from `/employees/summary`.
+  - Tests: frontend 43.
+  - Follow-up fixes:
+    - Reloading a role-gated page (`/payroll`, `/team`, `/payslips`) no longer sends the user to `/`. `App.jsx` now waits for the saved session before building the role routes. Covered by `App.test.jsx`.
+    - Dependencies upgraded to clear every `npm audit` finding (now 0): Vite 6.4.6, React Router 7 (no code change; v6 future-flag warnings gone), Vitest 5 (dev only; `clearMocks` is on by default) and `ws` through `npm audit fix`.
+    - Checked end to end on a throwaway database: an admin reloading `/payroll` and `/team`, and an employee reloading `/payslips`.
+    - Tests: frontend 46.
+
+- **2026-12-07:** UI redesign (no feature or API changes):
+  - `styles.css` ends with a `/* Redesign */` block that overrides the older rules: system font stack (no Google Fonts request), flat surfaces, one accent colour, readable text sizes (nothing below ~11 px), dark versions of badges and panels that still had light-theme colours, no gradient headings, card hover-lift or pulsing dots. New CSS still goes at the end under a module comment.
+  - Copy reviewed with the `unslop` skill: slogans, the made-up "+18.4%" login chart, the hard-coded "MONDAY / Good morning" and the unchecked "All systems normal" status are gone; headers name what each page contains. The interview list says it reloads after each change (it never refreshed on its own).
+  - Layouts: nav grouped by section, the top bar names the current page (`services/navigation.js` `pageTitle`), and Sign out is a labelled button that stays visible on small screens.
+  - Tests: frontend 38.
 
 - **2026-12-05:** Bug sweep across the codebase:
   - Reviewed with the ECC `code-reviewer` (recruitment), `python-reviewer` (HR core), `react-reviewer` and `silent-failure-hunter` agents. Every finding was verified before fixing. Context7 was used for PyMuPDF (`import pymupdf`, `FileDataError`) and MongoDB partial indexes (`$type`, not `$exists`, which matches null).

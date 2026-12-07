@@ -1,0 +1,126 @@
+/* Responsive layout. Breakpoints: 1100 / 1050 (tablet landscape), 900, 800 (icon sidebar), 720, 620 (phone). */
+
+@media (max-width: 1100px) {
+  .att-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .att-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 1050px) {
+  .sidebar { width: 220px; flex-basis: 220px; }
+  .metric-card { padding: 16px; }
+  .dashboard-grid { grid-template-columns: minmax(0, 1.4fr) minmax(230px, .9fr); }
+  .interview-date { min-width: 100px; }
+  .schedule-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .schedule-instruction-form { grid-template-columns: minmax(180px, .7fr) minmax(220px, 1fr); }
+  .schedule-instruction-form > button { grid-column: 1 / -1; justify-self: end; }
+}
+
+@media (max-width: 900px) {
+  .payslip-layout, .payslip-columns { grid-template-columns: 1fr; }
+}
+
+/* Sidebar collapses to icons; the active item stays inverted. */
+@media (max-width: 800px) {
+  .sidebar { width: 64px; flex-basis: 64px; padding: 16px 8px 12px; align-items: center; }
+  .brand { margin: 0 0 26px; }
+  .brand > span:not(.brand-mark), .privacy-note, .user-info, .icon-button, .nav-label, .sign-out-label { display: none; }
+  .sidebar nav { width: 100%; gap: 4px; }
+  .sidebar nav a { justify-content: center; padding: 0; font-size: 0; min-height: 40px; }
+  .sidebar nav a span { width: auto; font-size: 1.05rem; }
+  .sidebar nav a.active::after { display: none; }
+  .user-card { border: 0; justify-content: center; }
+  .sign-out-button { justify-content: center; padding: 0; }
+  .dashboard-grid { grid-template-columns: 1fr; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .detail-grid { grid-template-columns: minmax(0, 1fr) minmax(210px, .7fr); }
+  .auth-page { grid-template-columns: .8fr 1.2fr; }
+  .auth-visual { padding-left: 32px; padding-right: 24px; }
+  .auth-panel { padding-left: 32px; padding-right: 32px; }
+  .guide-grid { grid-template-columns: 1fr; }
+  .public-layout { grid-template-columns: 1fr; max-width: 640px; margin-top: 30px; }
+  .public-job-header { padding: 0; }
+  .assistant-form, .email-draft-form { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .punch-card { grid-template-columns: 1fr; }
+  .att-cell { min-height: 56px; padding: 6px; }
+  .att-cell small { display: none; }
+  .holiday-form, .adjustment-form { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 720px) {
+  .outcome-options { grid-template-columns: 1fr; }
+  .outcome-option { margin-left: 0; margin-top: -1px; }
+  .shortlist-row { grid-template-columns: 1fr; }
+  .history-list li { grid-template-columns: 1fr; }
+  .history-list li small { grid-column: 1; }
+  .bar-list li { grid-template-columns: minmax(90px, 1fr) minmax(60px, 1.2fr) auto; gap: 10px; }
+}
+
+@media (max-width: 620px) {
+  .sidebar { width: 54px; flex-basis: 54px; }
+  .topbar { height: 52px; padding: 0 14px; }
+  .breadcrumb { font-size: .7rem; }
+  .page-content { padding: 26px 14px 96px; }
+  .page-heading, .detail-heading { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 22px; padding-bottom: 20px; }
+  .page-heading .button { min-height: 38px; }
+  .metric-card { padding: 14px; }
+  .metric-card strong, .metric-card b { font-size: 1.9rem; }
+  .panel { padding: 16px; }
+  .list-panel { padding: 16px 0 0; }
+  .list-toolbar { align-items: flex-start; flex-direction: column; padding: 0 16px 14px; }
+  .filters { width: 100%; flex-wrap: wrap; }
+  .search-box { width: auto; flex: 1; }
+  .filters select { min-width: 0; flex: 1; }
+  th, td { padding: 11px 12px; }
+  th:first-child, td:first-child { padding-left: 16px; }
+  .job-create-form { min-width: 0; width: 100%; }
+  .detail-head-actions { flex-wrap: wrap; }
+  .detail-grid { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: 1fr; gap: 12px; }
+  .full { grid-column: auto; }
+  .form-actions { flex-direction: column-reverse; }
+  .form-actions .button { width: 100%; }
+  .schedule-row { padding: 12px 14px; gap: 8px; flex-wrap: wrap; }
+  .schedule-row .interview-person { min-width: calc(100% - 60px); }
+  .schedule-row > .badge { margin-left: 60px; }
+  .schedule-actions { margin-left: auto; }
+  .interview-date { display: none; }
+  .panel-heading { align-items: flex-start; }
+  .panel-heading > .subtle-label { display: none; }
+  .team-access-panel { grid-template-columns: 1fr; padding: 20px; }
+  .auth-page { display: block; }
+  .auth-visual { min-height: 0; padding: 20px 22px 26px; }
+  .auth-quote { margin: 30px 0 0; padding: 0; }
+  .auth-quote h1 { font-size: 1.9rem; }
+  .auth-quote > p, .auth-role-list { display: none; }
+  .auth-panel { min-height: 0; padding: 32px 22px 48px; }
+  .auth-form-wrap h2 { font-size: 1.8rem; }
+  .integration-pill { white-space: normal; }
+  .job-form-grid, .job-cards { grid-template-columns: 1fr; }
+  .job-form-wide { grid-column: auto; }
+  .criterion-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .assessment-actions { align-items: flex-end; flex-direction: column; }
+  .schedule-instruction-form, .round-fields { grid-template-columns: 1fr; }
+  .schedule-instruction-form > button { grid-column: auto; justify-self: stretch; }
+  .round-wide { grid-column: auto; }
+  .plan-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-candidate { grid-template-columns: 1fr; align-items: start; }
+  .plan-confirm-row { align-items: stretch; flex-direction: column; }
+  .round-config-actions { flex-direction: column; }
+  .candidate-round-list article { grid-template-columns: 1fr auto; }
+  .candidate-round-list article > div { grid-column: 1 / -1; }
+  .assistant-widget { right: 12px; bottom: 12px; }
+  .assistant-floating-panel { bottom: 66px; width: calc(100vw - 24px); max-height: calc(100vh - 92px); padding: 16px; }
+  .assistant-floating-panel .assistant-form, .assistant-floating-panel .assistant-form:not(.assistant-form-no-jobs) { grid-template-columns: minmax(0, 1fr) auto; }
+  .assistant-floating-panel .assistant-form select { grid-column: 1 / -1; }
+  .email-actions { flex-wrap: wrap; }
+  .public-page { padding: 16px; }
+  .public-layout { margin: 24px auto; }
+  .public-card { padding: 18px; }
+  .notification-panel { width: min(340px, calc(100vw - 80px)); }
+}
+
+/* Short laptop screens: keep Sign out in view */
+@media (max-height: 940px) { .privacy-note { display: none; } }

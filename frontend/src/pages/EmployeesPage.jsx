@@ -4,6 +4,7 @@ import { apiRequest } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { useToast } from "../components/Toast";
+import BarList from "../components/BarList";
 import { todayIst } from "../services/attendanceOptions";
 import { EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, blankToNull, formatDate, label } from "../services/employeeOptions";
 
@@ -138,6 +139,11 @@ export default function EmployeesPage() {
   }
 
   const pages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
+  // Departments with nobody in them are left out of the chart; the chips below still list them.
+  const headcount = (summary?.by_department || [])
+    .filter(item => item.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .map(item => ({ key: item.department_id || "none", label: item.name, value: item.count }));
   const metrics = [
     ["Current employees", summary ? summary.by_status.active + summary.by_status.on_notice : "—", "Active and on notice", "♙", "blue"],
     ["On notice", summary?.by_status.on_notice ?? "—", "Serving notice period", "◷", "amber"],
@@ -151,7 +157,7 @@ export default function EmployeesPage() {
         <div>
           <div className="eyebrow">PEOPLE DIRECTORY</div>
           <h1>Employees<span className="heading-period">.</span></h1>
-          <p className="muted">One record per person, so every team works from the same data.</p>
+          <p className="muted">Search employees, add new hires and manage departments.</p>
         </div>
         <button className="button button-primary" onClick={() => setShowForm(open => !open)}>
           {showForm ? "Close form" : "Add employee"} <span>{showForm ? "×" : "＋"}</span>
@@ -169,6 +175,14 @@ export default function EmployeesPage() {
           </article>
         ))}
       </section>
+
+      {headcount.length > 0 && (
+        <section className="panel headcount-panel" aria-label="Headcount by department">
+          <div className="eyebrow">CURRENT EMPLOYEES</div>
+          <h2>Headcount by department</h2>
+          <BarList label="Current employees per department" items={headcount} />
+        </section>
+      )}
 
       {showForm && (
         <section className="panel detail-form-panel employee-form-panel" aria-label="Add employee">

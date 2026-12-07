@@ -25,20 +25,35 @@ import MyPayslipsPage from "./pages/MyPayslipsPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import TeamAccessPage from "./pages/TeamAccessPage";
 
+const loadingScreen = <div className="screen-center"><span className="spinner" />Loading your workspace…</div>;
+
 function Protected({ children }) {
   const { user, loading } = useAuth();
-  if (loading) return <div className="screen-center"><span className="spinner" />Loading your workspace…</div>;
+  if (loading) return loadingScreen;
   return user ? children : <Navigate to="/login" replace />;
 }
 
 export default function App() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  const publicRoutes = [
+    <Route key="apply" path="/apply/:publicToken" element={<PublicApplyPage />} />,
+    <Route key="evaluate" path="/evaluate/:token" element={<EvaluationPage />} />,
+  ];
+  // Until the saved session is checked we don't know the role, so the role-gated routes below
+  // don't exist yet. Wait instead of letting "*" send a reload of /payroll, /team or /payslips to "/".
+  if (loading) {
+    return (
+      <Routes>
+        {publicRoutes}
+        <Route path="*" element={loadingScreen} />
+      </Routes>
+    );
+  }
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route path="/signup" element={user ? <Navigate to="/" replace /> : <SignupPage />} />
-      <Route path="/apply/:publicToken" element={<PublicApplyPage />} />
-      <Route path="/evaluate/:token" element={<EvaluationPage />} />
+      {publicRoutes}
       {user?.role === "employee" ? (
         // Employees get self-service only; every HR path falls through to "*" and back to their profile.
         <Route path="/" element={<Protected><EmployeeLayout /></Protected>}>
