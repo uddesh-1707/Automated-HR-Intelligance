@@ -81,6 +81,11 @@ def list_jobs(db: Database, args: dict) -> dict:
 def create_job_draft(db: Database, user: dict, args: dict, message: str) -> dict:
     if not re.search(r"\b(create|add|open|draft|post|new)\b", message, re.IGNORECASE):
         return {"error": "An explicit instruction to create a job posting is required."}
+    return save_job_draft(db, user, args)
+
+
+def save_job_draft(db: Database, user: dict, args: dict) -> dict:
+    """Create the job as a draft (never published). The HR assistant calls this after the person confirms."""
     from app.api.v1.recruitment import create_job
     from app.schemas import JobCreate
 
@@ -91,8 +96,12 @@ def create_job_draft(db: Database, user: dict, args: dict, message: str) -> dict
         return {"error": str(exc.detail)}
     except Exception as exc:
         return {"error": f"The job details are invalid: {str(exc)[:200]}"}
-    return {"job_id": created["id"], "title": created["title"], "status": created["status"],
-            "note": "Saved as a draft. Publish it from Recruitment to open the public application form."}
+    if created.get("description") or created.get("responsibilities"):
+        note = "Saved as a draft. Publish it from Recruitment to open the public application form."
+    else:
+        note = ("Saved as a draft with only a title. In Recruitment, press Edit details on the job to add a description "
+                "or responsibilities, then publish it.")
+    return {"job_id": created["id"], "title": created["title"], "status": created["status"], "note": note}
 
 
 def hiring_summary(db: Database, args: dict, context_job_id: str | None) -> dict:
@@ -118,11 +127,16 @@ def shortlist_candidates(db: Database, user: dict, args: dict, context_job_id: s
     job, problem = _resolve_job(db, args, context_job_id, message)
     if problem:
         return problem
+    apply = bool(args.get("move_to_screening")) and bool(re.search(r"\b(move|advance|apply|promote)\b", message, re.IGNORECASE))
+    return run_shortlist(db, user, job, args.get("limit"), apply)
+
+
+def run_shortlist(db: Database, user: dict, job: dict, limit: int | None, apply: bool) -> dict:
+    """Rank the job's applications and save the shortlist; ``apply`` also moves eligible ones to screening."""
     from app.api.v1.recruitment import run_shortlisting
 
-    apply = bool(args.get("move_to_screening")) and bool(re.search(r"\b(move|advance|apply|promote)\b", message, re.IGNORECASE))
     try:
-        result = run_shortlisting(db, job, user, args.get("limit"), apply, reassess=True)
+        result = run_shortlisting(db, job, user, limit, apply, reassess=True)
     except HTTPException as exc:
         return {"error": str(exc.detail)}
     top = [
@@ -138,27 +152,38 @@ def shortlist_candidates(db: Database, user: dict, args: dict, context_job_id: s
 def set_application_stage(db: Database, user: dict, args: dict, message: str) -> dict:
     if not re.search(r"\b(move|mark|set|change|update|advance|reject|shortlist)\b", message, re.IGNORECASE):
         return {"error": "An explicit status-change instruction is required; no status was changed."}
-    application = db[APPLICATIONS].find_one({"_id": args["application_id"]})
+    if args.get("stage") == "rejected" and not re.search(r"\breject\w*\b", message, re.IGNORECASE):
+        return {"error": "Rejecting needs an explicit 'reject' instruction from HR."}
+    application, problem = check_stage_change(db, args["application_id"], args["stage"])
+    if problem:
+        return problem
+    return apply_stage_change(db, user, application, args["stage"])
+
+
+def check_stage_change(db: Database, application_id: str, stage: str) -> tuple[dict | None, dict | None]:
+    """The application and None when the move is allowed; otherwise None and an {"error": ...} explaining why."""
+    application = db[APPLICATIONS].find_one({"_id": application_id})
     if application is None:
-        return {"error": "Application not found."}
-    stage = args["stage"]
+        return None, {"error": "Application not found."}
     if stage not in STAGES:
-        return {"error": "Unknown stage."}
+        return None, {"error": "Unknown stage."}
     if application.get("stage") in ("hired", "rejected") and stage != application.get("stage"):
-        return {"error": f"This application is already {application['stage']}. Change it from the candidate page if that was a mistake."}
+        return None, {"error": f"This application is already {application['stage']}. Change it from the candidate page if that was a mistake."}
     job = db[JOBS].find_one({"_id": application["job_id"]}) or {}
     rounds = job.get("interview_rounds", [])
     if stage == "interview":
-        return {"error": "Candidates move to the interview stage when an interview is confirmed. Ask me to schedule the round instead."}
-    if stage == "rejected" and not re.search(r"\breject\w*\b", message, re.IGNORECASE):
-        return {"error": "Rejecting needs an explicit 'reject' instruction from HR."}
+        return None, {"error": "Candidates move to the interview stage when an interview is confirmed. Ask me to schedule the round instead."}
     if stage in ("offer", "hired") and rounds:
         for round_item in rounds:
             passed = db[INTERVIEWS].find_one({"application_id": application["_id"], "round_id": round_item["round_id"], "status": "completed", "outcome": "passed"})
             if not passed:
-                return {"error": f"Cannot move to {stage}: {round_item['name']} has no recorded Passed outcome."}
+                return None, {"error": f"Cannot move to {stage}: {round_item['name']} has no recorded Passed outcome."}
     if stage == application.get("stage"):
-        return {"error": f"The application is already in {stage}."}
+        return None, {"error": f"The application is already in {stage}."}
+    return application, None
+
+
+def apply_stage_change(db: Database, user: dict, application: dict, stage: str) -> dict:
     now = datetime.now(timezone.utc)
     db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": {"stage": stage, "updated_at": now}})
     db[AUDIT_LOGS].insert_one({"event": "application_stage_changed_by_assistant", "application_id": application["_id"],

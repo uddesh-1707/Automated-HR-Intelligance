@@ -42,8 +42,8 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
 
 | Agent in the document | Today | Plan |
 |---|---|---|
-| Coordinator | `agent/supervisor.py`: routes by keyword or LLM tool calling, then calls tools itself | Becomes a real router that hands off to specialists (Phase 1) |
-| Recruitment | `recruitment_agent.py` with its own tools (`agent_tools.py`) and its own endpoint, not reachable from the supervisor | Registered as a specialist under the supervisor (Phase 1) |
+| Coordinator | `agent/supervisor.py`: routes to a specialist, which answers with only its own tools (Phase 1 done) | Add specialists in later phases |
+| Recruitment | Recruitment specialist under the supervisor (`agent/recruitment_tools.py`, Phase 1 done); the older `recruitment_agent.py` endpoint still works | Carry plan context into follow-ups |
 | Onboarding | — | Built with the onboarding module (Phase 4) |
 | Performance | — | Built with the performance module (Phase 3) |
 | Learning & development | — | **Deferred**: not one of the 11 features |
@@ -132,6 +132,8 @@ These are listed in CLAUDE.md under "Known open issues". Agents will act on top 
 - Run traces record which specialist answered.
 
 **Done when:** every current assistant test passes unchanged; routing accuracy on the evaluation set ≥ 95%; recruitment questions are answered in the HR assistant instead of being pointed elsewhere.
+
+**Status:** implemented 2026-12-08; see [phases/PHASE_1.md](phases/PHASE_1.md). The specialist is a `Specialist` (not `AgentSpec`) in `specialists.py`, with a General specialist for greetings, notifications and refusals. The evaluation set has 285 cases (95.6% routing before the rule fixes, 100% after; the rules were tuned against it). One assertion in `test_agent.py` changed, because it checked the old "use the Recruitment assistant" pointer that this phase removes. The HR assistant's scheduling does not yet carry the previous plan as context ("these candidates").
 
 ### Phase 2 — Policy specialist with RAG (M) → completes feature 11
 

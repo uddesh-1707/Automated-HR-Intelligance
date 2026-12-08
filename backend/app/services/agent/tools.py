@@ -9,10 +9,8 @@ Rules every tool follows:
   employee's own; identity and bank document details are never returned.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import date
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,14 +24,8 @@ from app.services import employees as employee_service
 from app.services import leave as leave_service
 from app.services import notifications as notification_service
 from app.services import payroll as payroll_service
-
-HR_ROLES = frozenset({"admin", "recruiter"})
-EMPLOYEE = frozenset({"employee"})
-HR = HR_ROLES
-EVERYONE = HR_ROLES | EMPLOYEE
-LEAVE_DECIDERS = frozenset({"admin", "employee"})  # recruiters can't decide leave (it changes pay); managers are employees
-
-Domain = Literal["leave", "attendance", "people", "documents", "payroll", "notifications"]
+from app.services.agent.base import EMPLOYEE, EVERYONE, HR, HR_ROLES, LEAVE_DECIDERS, Domain, Tool  # noqa: F401 (re-exported)
+from app.services.agent.recruitment_tools import RECRUITMENT_TOOLS
 
 
 class NoArgs(BaseModel):
@@ -75,31 +67,6 @@ class DecideArgs(BaseModel):
     request_id: str = Field(min_length=1, max_length=64)
     decision: Literal["approve", "reject"]
     note: str | None = Field(default=None, max_length=1000)
-
-
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    domain: Domain
-    description: str
-    roles: frozenset[str]
-    kind: Literal["read", "write"]
-    args: type[BaseModel]
-    handler: Callable[[Database, dict, Any], Any]
-    # Write tools: a one-line description of exactly what will happen, shown before the person confirms.
-    summarize: Callable[[Database, dict, Any], str] | None = None
-
-    def allowed(self, user: dict) -> bool:
-        if user.get("role") not in self.roles:
-            return False
-        # Self-service tools need the account to be linked to an employee record.
-        return not (self.roles <= EMPLOYEE and not user.get("employee_id"))
-
-    def schema(self) -> dict:
-        """OpenAI-style function definition (the canonical format of services.llm)."""
-        parameters = self.args.model_json_schema()
-        parameters.pop("title", None)
-        return {"type": "function", "function": {"name": self.name, "description": self.description, "parameters": parameters}}
 
 
 # --- Helpers -------------------------------------------------------------------------------------
@@ -314,7 +281,7 @@ def my_notifications(db: Database, user: dict, _args: NoArgs) -> dict:
 
 # --- Registry ------------------------------------------------------------------------------------
 
-TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
+TOOLS: dict[str, Tool] = {tool.name: tool for tool in [*RECRUITMENT_TOOLS,
     Tool("my_leave_balances", "leave", "The signed-in employee's leave balances for a year.", EMPLOYEE, "read", YearArgs, my_leave_balances),
     Tool("my_leave_requests", "leave", "The signed-in employee's own leave requests for a year.", EMPLOYEE, "read", YearArgs, my_leave_requests),
     Tool("team_pending_leave", "leave", "Pending leave requests from the signed-in manager's direct reports.", EMPLOYEE, "read", NoArgs, team_pending_leave),

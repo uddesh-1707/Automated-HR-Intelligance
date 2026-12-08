@@ -1,0 +1,527 @@
+"""Rules path: deterministic answers for the common questions, one handler per specialist (no LLM needed).
+
+Reads run straight away; changes become proposals the person confirms (``Turn.propose``).
+"""
+
+import re
+from datetime import date, datetime, time, timedelta
+
+from fastapi import HTTPException
+from pymongo.database import Database
+
+from app.services import leave as leave_service
+from app.services import recruitment_agent
+from app.services.agent.base import HR_ROLES
+from app.services.agent.turn import Turn
+from app.services.attendance import IST, today_ist
+
+REASON_SPLIT = re.compile(r"\b(?:because(?:\s+of)?\b|due\s+to\b|(?:reason|note)\s*:|as\b)\s*", re.I)
+
+
+def split_reason(message: str) -> tuple[str, str | None]:
+    """'Apply CL on 12 Dec because of a wedding on 20 Dec' -> ('Apply CL on 12 Dec ', 'a wedding on 20 Dec')."""
+    parts = REASON_SPLIT.split(message, maxsplit=1)
+    if len(parts) == 1:
+        return message, None
+    reason = parts[1].strip(" :.-")
+    return parts[0], reason or None
+
+
+
+MONTHS = {name: index for index, name in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
+MONTH_WORD = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
+              r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+DATE_TOKEN = re.compile(
+    r"\b(\d{4}-\d{2}-\d{2}|day after tomorrow|today|tomorrow|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{MONTH_WORD}|{MONTH_WORD}\s+\d{{1,2}}(?:st|nd|rd|th)?)\b", re.I)
+
+
+def _parse_date(token: str, today: date) -> date | None:
+    text = token.lower().strip()
+    if text == "today":
+        return today
+    if text == "tomorrow":
+        return today + timedelta(days=1)
+    if text == "day after tomorrow":
+        return today + timedelta(days=2)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return None
+    match = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})", text) or None
+    day_text, month_text = (match.group(1), match.group(2)) if match else (None, None)
+    if not match:
+        match = re.fullmatch(r"([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?", text)
+        if not match:
+            return None
+        month_text, day_text = match.group(1), match.group(2)
+    month = MONTHS.get(month_text[:3])
+    if not month:
+        return None
+    for year in (today.year, today.year + 1):
+        try:
+            candidate = date(year, month, int(day_text))
+        except ValueError:
+            continue
+        if candidate >= today - timedelta(days=60):  # "5 Jan" in December means next January
+            return candidate
+    return None
+
+
+def parse_dates(message: str, today: date) -> list[date]:
+    return [d for d in (_parse_date(m.group(0), today) for m in DATE_TOKEN.finditer(message)) if d]
+
+
+GENERIC_WORDS = {"leave", "leaves", "day", "days", "time", "paid"}
+
+
+def _leave_type_code(db: Database, message: str) -> str | None:
+    text = message.lower()
+    types = [t for t in leave_service.list_types(db) if t.active]
+    for t in types:
+        if re.search(rf"\b{re.escape(t.code.lower())}\b", text):
+            return t.code
+    for t in types:
+        first_word = t.name.lower().split()[0]
+        if len(first_word) >= 4 and first_word not in GENERIC_WORDS and re.search(rf"\b{re.escape(first_word)}\b", text):
+            return t.code
+    if re.search(r"\b(unpaid|without pay)\b", text):
+        return next((t.code for t in types if not t.paid), None)
+    return None
+
+
+REQUEST_ID = re.compile(r"\b([0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b", re.I)
+
+
+def _days(value: float) -> str:
+    return f"{value:g} day" + ("" if value == 1 else "s")
+
+
+def _requests_text(requests: list[dict], empty: str, with_ids: bool = False) -> str:
+    if not requests:
+        return empty
+    lines = []
+    for r in requests[:10]:
+        when = r["start_date"] if r["start_date"] == r["end_date"] else f"{r['start_date']} to {r['end_date']}"
+        who = f"{r['employee']}: " if with_ids else ""
+        ref = f" (ref {r['id']})" if with_ids or r.get("can_cancel") else ""
+        lines.append(f"- {who}{r['type']} {when}, {_days(r['days'])}, {r['status']}{ref}")
+    return "\n".join(lines)
+
+
+def help_text(user: dict) -> str:
+    if user.get("role") in HR_ROLES:
+        return ("I can show the pending leave queue, who's on leave today, headcount, find people in the directory and "
+                "your unread notifications. Administrators can approve or reject leave. For recruitment I can list jobs, "
+                "summarize hiring, find candidates, shortlist, prepare interview schedules and change a candidate's stage. "
+                "You confirm each change.")
+    return ("I can help with your leave (balances, requests, applying or cancelling), attendance (today, this month, "
+            "check in or out), payslips, documents and notifications. Managers can review their team's leave. "
+            "Try \"How many leaves do I have?\" or \"Apply CL tomorrow because of a family function\". "
+            "Anything that changes a record waits for you to press Confirm.")
+
+
+def _rules_leave(turn: Turn, message: str) -> str:
+    text = message.lower()
+    user = turn.user
+    is_hr = user.get("role") in HR_ROLES
+    request_id = REQUEST_ID.search(message)
+    head = split_reason(message)[0].lower()
+    decision = re.search(r"\b(approve|reject|decline)\b", head)
+    if decision and request_id and user.get("role") == "recruiter":
+        return "Only an administrator or the employee's manager can approve or reject leave, because it changes pay."
+    if decision and request_id:
+        args = {"request_id": request_id.group(1), "decision": "approve" if decision.group(1) == "approve" else "reject",
+                "note": split_reason(message)[1]}
+        proposal = turn.propose("decide_leave", args)
+        return f"{proposal['summary']}\nPress Confirm to record this decision."
+    if is_hr:
+        if re.search(r"\b(on leave|away|out of office|off today)\b", text):
+            result = turn.read("on_leave_today")
+            return (f"On leave today ({result['date']}):\n" + _requests_text(result["requests"], "", with_ids=False)) if result["requests"] \
+                else "Nobody is on approved leave today."
+        result = turn.read("hr_pending_leave")
+        return (f"{result['total']} leave request(s) waiting for a decision:\n" + _requests_text(result["requests"], "", with_ids=True) +
+                "\nSay \"approve <ref>\" or \"reject <ref> because …\".") if result["requests"] else "No leave requests are waiting for a decision."
+    if re.search(r"\b(team|reports?|approvals|my approval|to approve|pending for me|waiting for me)\b", head):
+        result = turn.read("team_pending_leave")
+        return (f"{result['total']} request(s) from your team waiting for you:\n" + _requests_text(result["requests"], "", with_ids=True) +
+                "\nSay \"approve <ref>\" or \"reject <ref> because …\".") if result["requests"] else "Nothing from your team is waiting for you."
+    if re.search(r"\bcancel\b", head):
+        if request_id:
+            proposal = turn.propose("cancel_my_leave", {"request_id": request_id.group(1), "reason": split_reason(message)[1]})
+            return f"{proposal['summary']}\nPress Confirm to cancel it."
+        result = turn.read("my_leave_requests")
+        open_ones = [r for r in result["requests"] if r["can_cancel"]]
+        return ("Which one? Say \"cancel <ref>\":\n" + _requests_text(open_ones, "")) if open_ones else "You have no leave that can be cancelled."
+    asking = re.match(r"\s*(is|are|was|did|has|have|which|show|list)\b", head) or re.search(r"\b(status|my requests|pending|still)\b", head)
+    if re.search(r"\b(apply|book|take|request|need|want)\b", head) and not asking:
+        return _rules_apply(turn, message)
+    if re.search(r"\b(requests?|status|applied|history|upcoming|approved|rejected|declined|pending)\b", text):
+        result = turn.read("my_leave_requests")
+        return "Your leave this year:\n" + _requests_text(result["requests"], "You haven't applied for any leave this year.")
+    result = turn.read("my_leave_balances")
+    lines = [f"- {b['code']} ({b['name']}): " + ("no limit (unpaid)" if b["available"] is None else f"{b['available']:g} available")
+             + (f", {b['pending']:g} pending" if b["pending"] else "") for b in result["balances"]]
+    return f"Your leave balances for {result['year']}:\n" + "\n".join(lines) if lines else "You have no leave types set up yet. Ask HR."
+
+
+def _rules_apply(turn: Turn, message: str) -> str:
+    today = today_ist()
+    head, reason = split_reason(message)  # the type and dates come from before the reason only
+    code = _leave_type_code(turn.db, head)
+    dates = parse_dates(head, today)
+    if not code or not dates:
+        missing = " and ".join(part for part, gone in (("the leave type (e.g. CL, SL, EL)", not code), ("the date(s)", not dates)) if gone)
+        return f"I can prepare that. Please tell me {missing}, for example \"Apply CL on 12 Dec because of a family function\"."
+    if len(dates) > 2:
+        return "I found more than two dates. Please give one date, or a start and an end date, for example \"Apply EL from 12 Dec to 16 Dec\"."
+    start, end = min(dates), max(dates)
+    half = None
+    if re.search(r"\bhalf[\s-]?day\b", head, re.I):
+        end = start
+        half = "second_half" if re.search(r"\b(second|afternoon|post[\s-]?lunch)\b", head, re.I) else "first_half"
+    if not reason or len(reason) < 3:
+        reason = "Requested through the HR assistant"
+    proposal = turn.propose("apply_leave", {"leave_type_code": code, "start_date": start.isoformat(), "end_date": end.isoformat(),
+                                            "half_day": half, "reason": reason[:1000]})
+    return f"{proposal['summary']}\nPress Confirm to send it to your approver."
+
+
+def _rules_attendance(turn: Turn, message: str) -> str:
+    text = message.lower()
+    question = re.search(r"\b(did i|have i|when|what time)\b", text)
+    if re.search(r"check(?:\s+me)?[\s-]?out|clock(ed)? ?out", text) and not question:
+        return turn.propose("check_out", {})["summary"] + "\nPress Confirm to check out."
+    if re.search(r"check(?:\s+me)?[\s-]?in|clock(ed)? ?in", text) and not question:
+        return turn.propose("check_in", {})["summary"] + "\nPress Confirm to check in."
+    if re.search(r"\b(month\w*|lop|summary|absent|late days|how many)\b", text):
+        s = turn.read("my_attendance_month")
+        return (f"This month so far: {s.get('present', 0)} present, {s.get('half_day', 0)} half day(s), {s.get('absent', 0)} absent, "
+                f"{s.get('late', 0)} late. LOP {s.get('lop_days', 0):g} day(s); paid days {s.get('paid_days', 0):g}.")
+    t = turn.read("my_attendance_today")
+    if not t["working_day"]:
+        return f"Today ({t['date']}) is not a working day" + (f": {t['holiday']}." if t["holiday"] else ".")
+    if t["checked_in"]:
+        out = f", checked out at {t['checked_out']}" if t["checked_out"] else " (not checked out yet)"
+        return f"Today ({t['date']}): checked in at {t['checked_in']}{' (late)' if t['late'] else ''}{out}. Status: {t['status'].replace('_', ' ')}."
+    return f"You haven't checked in today ({t['date']}). Work starts at {t['work_start']}. Say \"check in\" and I'll prepare it."
+
+
+def _rules_payroll(turn: Turn) -> str:
+    if turn.user.get("role") in HR_ROLES:
+        return "Payroll runs are on the Payroll page (administrators only). I don't show salary figures in chat."
+    result = turn.read("my_payslips")
+    if not result["payslips"]:
+        return "You don't have any finalized payslips yet."
+    p = result["payslips"][0]
+    return (f"Your latest payslip ({p['month']}): net pay ₹{p['net_pay']:,}, gross ₹{p['gross_earnings']:,}, deductions ₹{p['total_deductions']:,} "
+            f"(TDS ₹{p['tds']:,}). Paid days {p['paid_days']:g}, LOP {p['lop_days']:g}. Download the PDF from My payslips.")
+
+
+def _rules_documents(turn: Turn, message: str) -> str:
+    if turn.user.get("role") in HR_ROLES:
+        return "Employee documents are on the Documents page; expiring ones are flagged there and in your notifications."
+    result = turn.read("my_documents")
+    items = result["documents"]
+    if re.search(r"expir", message, re.I):
+        limit = (today_ist() + timedelta(days=60)).isoformat()
+        items = [d for d in items if d["expires_on"] and str(d["expires_on"]) <= limit]
+        if not items:
+            return "None of your documents expire in the next 60 days."
+    if not items:
+        return "You have no documents on file yet. Upload them from My documents."
+    return "Your documents:\n" + "\n".join(
+        f"- {d['title']} ({d['type']}): {d['status']}" + (f", expires {d['expires_on']}" if d["expires_on"] else "") for d in items[:15])
+
+
+def _rules_people(turn: Turn, message: str) -> str:
+    if turn.user.get("role") not in HR_ROLES:
+        return "I can only show your own records. Your manager and team are on your profile page."
+    if re.search(r"\b(headcount|how many (employees|people))\b", message, re.I):
+        s = turn.read("headcount")
+        return f"{s['total']} employee records: " + ", ".join(f"{count} {status.replace('_', ' ')}" for status, count in s["by_status"].items()) + "."
+    match = re.search(r"\b(?:who is|find|search(?: for)?|look ?up|details of|about)\s+(.+)", message, re.I)
+    query = (match.group(1) if match else "").strip(" ?.!\"'")
+    if not query:
+        return "Who should I look for? Give a name, email or employee code."
+    result = turn.read("search_people", {"query": query[:100]})
+    if not result["people"]:
+        return f"No one matches \"{query}\"."
+    return f"{result['total']} match(es):\n" + "\n".join(
+        f"- {p['name']} ({p['code']}), {p['designation'] or 'no designation'}, {p['department'] or 'no department'}, {p['status'].replace('_', ' ')}"
+        for p in result["people"])
+
+
+def _rules_notifications(turn: Turn) -> str:
+    result = turn.read("my_notifications")
+    if not result["items"]:
+        return "You're all caught up: no unread notifications."
+    return f"You have {result['unread']} unread notification(s):\n" + "\n".join(f"- {n['title']}" for n in result["items"][:10])
+
+
+
+
+# --- Recruitment (HR) ----------------------------------------------------------------------------
+
+APPLICATION_ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+SCHEDULE_VERB = re.compile(r"\b(schedule|reschedule|book)\b", re.I)
+QUESTION_START = re.compile(r"^\s*(how|what|why|which|who|when|where|is|are|was|were|did|does|do|can|could)\b", re.I)
+STAGE_WORDS = [
+    ("needs_review", r"needs?[\s_-]?review|unreviewed|new"), ("screening", r"screening"), ("offer", r"offer"),
+    ("hired", r"hired?"), ("rejected", r"reject\w*"), ("interview", r"interview(?:ing)?(?: stage)?"),
+]
+CANDIDATE_NOUN = r"(?:candidates?|applicants?|applications?|resumes?|cvs?|profiles?)"
+RECRUITMENT_HELP = ("For recruitment I can list jobs, give a hiring summary, find candidates and applications, show interview "
+                    "outcomes, prepare interview schedules, shortlist applicants, move a candidate to another stage and create draft "
+                    "job postings. Changes wait for you to press Confirm. Try \"hiring summary\" or \"shortlist candidates for Backend Engineer\".")
+EMAIL_HELP = ("I can draft candidate emails when an AI model is set up for the assistant. Without one, write the email on the "
+              "candidate's page under Email drafts; nothing is sent until you approve it there.")
+
+
+def _stage(text: str, after_to: bool = False) -> str | None:
+    """The application stage a message names. ``after_to`` reads only what follows "to" ("move X to screening")."""
+    if after_to:
+        match = re.search(r"\b(?:to|into|as)\s+(.+)$", text, re.I)
+        text = match.group(1) if match else ""
+    for stage, pattern in STAGE_WORDS:
+        if re.search(rf"\b(?:{pattern})\b", text, re.I):
+            return stage
+    return None
+
+
+def _applications_text(results: list[dict]) -> str:
+    lines = []
+    for item in results[:10]:
+        score = f", ATS {item['ats_score']:g}/100" if isinstance(item.get("ats_score"), (int, float)) else ""
+        lines.append(f"- {item['candidate_name']} · {item['job_title']} · {str(item.get('stage') or '').replace('_', ' ')}{score} "
+                     f"(ref {item['application_id']})")
+    return "\n".join(lines)
+
+
+def _search_query(head: str) -> str | None:
+    """What to search applications for: a name or job words, without the filler around them."""
+    match = re.search(rf"\b{CANDIDATE_NOUN}\b\s*(?:for|named|called|matching|from|of)?\s*(?:the\s+)?(.*)$", head, re.I)
+    rest = match.group(1) if match else ""
+    if not rest.strip():
+        before = re.search(rf"\b(?:find|search(?:\s+for)?|look\s*up|show(?:\s+me)?|get)\s+(.+?)(?:'s)?\s+{CANDIDATE_NOUN}\b", head, re.I)
+        rest = before.group(1) if before else ""
+    rest = re.sub(rf"\b(?:in|at|with)\s+(?:the\s+)?(?:{'|'.join(p for _, p in STAGE_WORDS)})(?:\s+stage)?\b", " ", rest, flags=re.I)
+    rest = re.sub(r"\b(?:top|best|first)\s+\d+\b|\b(?:all|the|job|role|position|stage|please|now|today|list)\b|[?.!]", " ", rest, flags=re.I)
+    rest = " ".join(rest.split())
+    return rest[:200] or None
+
+
+# Pipeline order and plain wording for application stages in the hiring summary.
+STAGE_PHRASES = {"needs_review": "waiting for review", "screening": "in screening", "interview": "at the interview stage",
+                 "offer": "with an offer", "hired": "hired", "rejected": "rejected"}
+JOB_STATUS_ORDER = ("published", "draft", "closed")
+
+
+def _count(n: int, singular: str, plural: str | None = None) -> str:
+    return f"{n} {singular if n == 1 else (plural or singular + 's')}"
+
+
+def _hiring_summary_text(result: dict) -> str:
+    """'Hiring summary for all jobs (3 jobs, all closed). Applications: 13 (9 waiting for review, 4 at the interview stage). …'"""
+    by_status = {status: n for status, n in (result.get("jobs_by_status") or {}).items() if n}
+    statuses = sorted(by_status, key=lambda s: (JOB_STATUS_ORDER.index(s) if s in JOB_STATUS_ORDER else len(JOB_STATUS_ORDER), s))
+    if result.get("job_title"):
+        heading = f"Hiring summary for {result['job_title']}" + (f" ({statuses[0]})" if statuses else "")
+    elif not by_status:
+        heading = "Hiring summary for all jobs (no job postings yet)"
+    else:
+        total_jobs = sum(by_status.values())
+        if len(statuses) == 1:
+            detail = statuses[0] if total_jobs == 1 else f"all {statuses[0]}"
+        else:
+            detail = ", ".join(f"{by_status[s]} {s}" for s in statuses)
+        heading = f"Hiring summary for all jobs ({_count(total_jobs, 'job')}, {detail})"
+
+    stages = result["applications_by_stage"]
+    total = sum(stages.values())
+    ordered = [s for s in STAGE_PHRASES if stages.get(s)] + sorted(s for s in stages if s not in STAGE_PHRASES and stages[s])
+    parts = ", ".join(f"{stages[s]} {STAGE_PHRASES.get(s, s.replace('_', ' '))}" for s in ordered)
+    applications = f"Applications: {total} ({parts})." if total else "No applications yet."
+
+    interviews = (f"Interviews: {result['upcoming_interviews']} upcoming, "
+                  f"{result['awaiting_evaluation']} waiting for an evaluation, {result['on_hold']} on hold.")
+    emails = result["emails_not_delivered"]
+    email_line = (f" {_count(emails, 'interview email')} not delivered: check them in Recruitment." if emails
+                  else " No undelivered interview emails.")
+    return f"{heading}. {applications} {interviews}{email_line}"
+
+
+def _job_title(head: str) -> str | None:
+    match = re.search(r"\b(?:for|called|titled|named|as)\s+(?:an?\s+|the\s+)?[\"']?(.+?)[\"']?\s*[?.!]*$", head, re.I)
+    if match:
+        return match.group(1).strip()[:180] or None
+    match = re.search(r"\b(?:job|posting|role|position|opening|vacancy)\s*:\s*(.+)$", head, re.I)
+    return match.group(1).strip(" \"'")[:180] if match else None
+
+
+# Where a job title ends and HR's extra details start: "QA Lead with 3-5 years, skills: Selenium".
+TITLE_END = re.compile(r"\s*(?:[,;(]|\s(?:with|having|requiring|needing|that needs|skills?|deadline|apply by|experience|exp)\b|"
+                       r"\sin\s+(?:the\s+)?[\w&\- ]+?\s+(?:team|department|dept)\b|\s(?:department|team)\s*:)", re.I)
+EXPERIENCE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)", re.I)
+EXPERIENCE_MIN = re.compile(r"(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)", re.I)
+# A skills list runs until the next detail ("…, in the Finance team", "…, deadline 15 Jan") or the end of a sentence.
+SKILLS_END = r"(?=;|\.\s|\.$|$|,?\s+(?:preferred|nice|bonus|deadline|apply by|closes?|last date|in the|in|for the|department|team)\b)"
+PREFERRED_SKILLS = re.compile(rf"\b(?:preferred|nice[- ]to[- ]have|bonus)\s+skills?\s*(?::|-|like|such as|including)?\s*(.+?){SKILLS_END}", re.I)
+REQUIRED_SKILLS = re.compile(rf"\b(?:required\s+)?skills?\s*(?::|-|like|such as|including|in)\s*(.+?){SKILLS_END}", re.I)
+def _skills(text: str) -> list[str]:
+    return [item.strip(" .") for item in re.split(r",|/|\band\b", text) if item.strip(" .")][:20]
+
+
+def _job_details(message: str, today: date) -> dict:
+    """Details HR typed with the request ("with 3-5 years, skills: Selenium, Pytest, in the QA team, deadline 15 Jan").
+
+    Whatever is not here, the assistant suggests (``prepare_job_draft``).
+    """
+    details: dict = {}
+    if match := EXPERIENCE_RANGE.search(message):
+        details["minimum_experience"] = min(float(match.group(1)), float(match.group(2)))
+    elif match := EXPERIENCE_MIN.search(message):
+        details["minimum_experience"] = float(match.group(1))
+    preferred = PREFERRED_SKILLS.search(message)
+    if preferred:
+        details["preferred_skills"] = _skills(preferred.group(1))
+    for match in REQUIRED_SKILLS.finditer(message):
+        if not (preferred and preferred.start() <= match.start() < preferred.end()):
+            details["required_skills"] = _skills(match.group(1))
+            break
+    if match := re.search(r"\b(?:in|for)\s+(?:the\s+)?([\w&\- ]{2,60}?)\s+(?:team|department|dept)\b|"
+                          r"\b(?:department|team)\s*:\s*([\w&\- ]{2,60})", message, re.I):
+        details["department"] = (match.group(1) or match.group(2)).strip()
+    if match := re.search(r"\b(?:deadline|apply by|closes?(?: on)?|last date)\s*(?:is|of|on|by|:)?\s*([^,;]+)", message, re.I):
+        dates = parse_dates(match.group(1), today)
+        if dates:
+            details["deadline"] = datetime.combine(dates[0], time(23, 59), tzinfo=IST).isoformat()
+    return details
+
+
+def proposal_reply(action: dict) -> str:
+    """What to tell the person about a stored proposal (also used when the LLM couldn't finish its answer)."""
+    return action["summary"] + "\nPress Confirm to go ahead."
+
+
+def _rules_recruitment(turn: Turn, message: str) -> str:
+    head = split_reason(message)[0].strip()
+    lower = head.lower()
+    application = APPLICATION_ID.search(head)
+    if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
+        return RECRUITMENT_HELP
+    if SCHEDULE_VERB.search(head) and not QUESTION_START.match(head):
+        result = turn.read("prepare_interview_schedule", {"instruction": message.strip()[:1000]})
+        return recruitment_agent._schedule_answer(result)
+    if application and re.search(r"\b(move|mark|set|change|advance|reject|put|promote)\b", lower):
+        # "as" also starts a reason ("... as he declined"), so "mark X as offer" loses its stage from the head: read it back.
+        after_as = re.search(r"\bas\s+(?:an?\s+|the\s+)?(\w+(?:[\s_-]\w+)?)", message, re.I)
+        stage = "rejected" if re.search(r"\breject", lower) else (
+            _stage(head, after_to=True) or (_stage(after_as.group(1)) if after_as else None))
+        if not stage:
+            return "Which stage should it move to: needs review, screening, offer, hired or rejected?"
+        proposal = turn.propose("set_application_stage", {"application_id": application.group(0), "stage": stage})
+        return f"{proposal['summary']}\nPress Confirm to change the stage."
+    if application:
+        item = turn.read("application_details", {"application_id": application.group(0)})
+        missing = ", ".join(str(m) for m in item.get("missing_criteria", [])[:5]) or "none recorded"
+        score = f"ATS {item['ats_score']:g}/100" if isinstance(item.get("ats_score"), (int, float)) else "not scored yet"
+        return (f"{item['candidate_name']} applied for {item['job_title']}: stage {str(item.get('stage') or '').replace('_', ' ')}, {score}. "
+                f"Missing criteria: {missing}.")
+    if re.search(r"\bemails?\b", lower):
+        return EMAIL_HELP
+    if re.search(r"\b(shortlist|rank|re-?rank|screen)\b", lower) and not QUESTION_START.match(head):
+        limit = re.search(r"\btop\s+(\d{1,3})\b", lower)
+        proposal = turn.propose("shortlist_candidates", {
+            "job": _job_title(head), "limit": int(limit.group(1)) if limit else None,
+            "move_to_screening": bool(re.search(r"\b(move|advance|promote)\b", lower)),
+        })
+        return f"{proposal['summary']}\nPress Confirm to run it."
+    job_noun = r"(?:job|posting|role|position|opening|vacancy)"
+    if re.search(rf"\b(?:create|add|open|draft|post)\s+(?:a|an|another)\b.{{0,25}}\b{job_noun}\b|\bnew\s+(?:\w+\s+)?{job_noun}\b|"
+                 rf"\b(?:create|add|post)\s+{job_noun}\b", lower):
+        title = _job_title(head)
+        title = TITLE_END.split(title, maxsplit=1)[0].strip(" \"'") if title else None
+        if not title or len(title) < 2:
+            return ("What's the job title? For example \"Create a job for Data Analyst\". You can add details too, such as "
+                    "\"with 2-4 years, skills: SQL, Power BI, in the Finance team\"; I'll draft the rest for you to review.")
+        proposal = turn.propose("create_job_draft", {"title": title, **_job_details(message, today_ist())})
+        return proposal["summary"]  # the supervisor replaces this with the first follow-up question
+    if re.search(r"\b(outcomes?|feedback|results?|evaluations?|passed|failed|on hold|cleared)\b", lower):
+        outcome = next((value for value, word in (("passed", r"passed|cleared"), ("failed", "failed"), ("on_hold", "on hold"))
+                        if re.search(rf"\b(?:{word})\b", lower)), None)
+        result = turn.read("interview_outcomes", {"job": _job_title(head), "outcome": outcome})
+        if not result["results"]:
+            return f"No recorded interview outcomes for {result['job_title']} ({result['round']})."
+        return (f"Interview outcomes for {result['job_title']} ({result['round']}):\n" + "\n".join(
+            f"- {r['candidate_name']}: {r['round'] or 'interview'}, {str(r['outcome']).replace('_', ' ')}" for r in result["results"][:15]))
+    if re.search(rf"\b{CANDIDATE_NOUN}\b", lower) and not re.search(r"\b(how many|summary|pipeline|overview|funnel)\b", lower):
+        stage = _stage(head) if re.search(r"\b(in|at|with|are|stage)\b|rejected|hired", lower) else None
+        limit = re.search(r"\b(?:top|best|first)\s+(\d{1,2})\b", lower)
+        args = {"query": _search_query(head), "stage": stage, "limit": min(int(limit.group(1)), 20) if limit else 10}
+        result = turn.read("search_applications", {k: v for k, v in args.items() if v is not None})
+        if result.get("status") == "clarification_required":
+            return result["clarifying_question"]
+        if not result.get("results"):
+            return "No applications match that."
+        return f"{result['count']} application(s):\n" + _applications_text(result["results"])
+    if re.search(r"\b(jobs?|openings?|postings?|positions?|vacanc\w+|roles?)\b", lower) and not re.search(
+            r"\b(how many applications|summary|pipeline|overview|funnel)\b", lower):
+        status = next((s for s in ("draft", "published", "closed", "archived") if s in lower), None)
+        if status is None and re.search(r"\b(open|live|active)\b", lower):
+            status = "published"
+        result = turn.read("list_jobs", {"status": status} if status else {})
+        if not result["jobs"]:
+            return "There are no job postings" + (f" with status {status}." if status else " yet.")
+        return f"{result['count']} job posting(s):\n" + "\n".join(
+            f"- {j['title']} ({j['status']}): {j['applications']} application(s)" + (f", rounds: {', '.join(j['rounds'])}" if j["rounds"] else "")
+            for j in result["jobs"][:20])
+    if re.search(r"\b(summary|pipeline|overview|funnel|report|how many|stats|progress|status|interviews?|hiring|recruit\w*)\b", lower):
+        title = _job_title(head)
+        result = turn.read("hiring_summary", {"job": title} if title and title.lower() not in ("all jobs", "all", "everything") else {})
+        return _hiring_summary_text(result)
+    return RECRUITMENT_HELP
+
+
+# --- One handler per specialist ------------------------------------------------------------------
+
+NOT_LINKED = "Your account isn't linked to an employee record, so I can't look anything up. Ask HR."
+
+
+def _not_linked(turn: Turn) -> bool:
+    return turn.user.get("role") not in HR_ROLES and not turn.user.get("employee_id")
+
+
+def rules_time(turn: Turn, message: str, domain: str) -> str:
+    if turn.user.get("role") in HR_ROLES and domain == "attendance":
+        return "Attendance for the team is on the Attendance page (daily register and monthly summary)."
+    if _not_linked(turn):
+        return NOT_LINKED
+    return _rules_attendance(turn, message) if domain == "attendance" else _rules_leave(turn, message)
+
+
+def rules_people(turn: Turn, message: str, domain: str) -> str:
+    return NOT_LINKED if _not_linked(turn) else _rules_people(turn, message)
+
+
+def rules_payroll(turn: Turn, message: str, domain: str) -> str:
+    return NOT_LINKED if _not_linked(turn) else _rules_payroll(turn)
+
+
+def rules_documents(turn: Turn, message: str, domain: str) -> str:
+    return NOT_LINKED if _not_linked(turn) else _rules_documents(turn, message)
+
+
+def rules_recruitment(turn: Turn, message: str, domain: str) -> str:
+    return _rules_recruitment(turn, message)
+
+
+def rules_general(turn: Turn, message: str, domain: str) -> str:
+    if domain == "recruitment":  # only reached by people who may not use the Recruitment specialist
+        return "I can't help with recruitment. I can help with your leave, attendance, payslips and documents."
+    if domain == "notifications":
+        return NOT_LINKED if _not_linked(turn) else _rules_notifications(turn)
+    return help_text(turn.user)

@@ -1,0 +1,420 @@
+"""Recruitment tools for the HR assistant's Recruitment specialist (HR roles only).
+
+They wrap the same functions as the Recruitment assistant (``services/recruitment_agent.py`` and
+``services/agent_tools.py``), on the shared ``Tool`` contract:
+- reads run straight away;
+- changes (stage, job draft, email draft, shortlist) are proposals the person confirms, like every other change;
+- ``prepare_interview_schedule`` saves a scheduling *plan*. Nothing is booked or emailed until HR presses
+  "Confirm plan and book", exactly as on the Interviews page.
+
+Candidate and resume text in results is untrusted data written by applicants.
+"""
+
+import re
+from datetime import datetime, timezone
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
+from pymongo.database import Database
+
+from app.models import APPLICATIONS, CANDIDATES, JOBS
+from app.services import agent_tools, job_suggestions, recruitment_agent
+from app.services.agent.base import HR, Tool
+from app.services.attendance import IST
+
+Stage = Literal["needs_review", "screening", "interview", "offer", "hired", "rejected"]
+JOB_HINT = "Job title (or part of it) or job id. Leave out when there is only one job or the question covers all jobs."
+
+
+class JobListArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["draft", "published", "closed", "archived"] | None = None
+
+
+class JobArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+
+
+class SearchApplicationsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str | None = Field(default=None, max_length=200, description="Candidate name, email or job title words.")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+    stage: Stage | None = None
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class ApplicationArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    application_id: str = Field(min_length=1, max_length=64)
+
+
+class OutcomeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+    round_name: str | None = Field(default=None, max_length=100)
+    outcome: Literal["pending_evaluation", "passed", "failed", "on_hold"] | None = None
+
+
+class EvidenceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str = Field(min_length=1, max_length=200, description=JOB_HINT)
+    query: str = Field(min_length=3, max_length=1000, description="The skill or experience to look for in resumes.")
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class ScheduleArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instruction: str = Field(min_length=5, max_length=1000,
+                             description="HR's scheduling request in their own words, e.g. 'Schedule Round 1 for the Backend Engineer candidates next week'.")
+
+
+class StageArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    application_id: str = Field(min_length=1, max_length=64)
+    stage: Stage
+
+
+class JobDraftArgs(BaseModel):
+    """A job posting to save as a draft. Fields left out are suggested before HR sees the card (``prepare_job_draft``)."""
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=2, max_length=180)
+    department: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=10000)
+    required_skills: list[str] = Field(default_factory=list, max_length=40)
+    preferred_skills: list[str] = Field(default_factory=list, max_length=40)
+    responsibilities: list[str] = Field(default_factory=list, max_length=40)
+    minimum_experience: float | None = Field(default=None, ge=0, le=80, description="Years.")
+    deadline: datetime | None = Field(default=None, description="Application deadline (ISO date-time).")
+    timezone: str | None = Field(default=None, max_length=80, description="IANA time zone, e.g. Asia/Kolkata.")
+    # Fields the assistant suggested rather than HR: marked "suggested" on the card. Not offered to the model.
+    assumed: SkipJsonSchema[list[str]] = Field(default_factory=list, max_length=20)
+
+    @field_validator("title", "department", "description", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return (" ".join(value.split()) if value.strip() else None) if isinstance(value, str) else value
+
+    @field_validator("required_skills", "preferred_skills", "responsibilities")
+    @classmethod
+    def _clean_items(cls, values: list[str]) -> list[str]:
+        seen, items = set(), []
+        for value in values:
+            text = " ".join(str(value).split())[:200]
+            if text and text.casefold() not in seen:
+                seen.add(text.casefold())
+                items.append(text)
+        return items
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str | None) -> str | None:
+        if value:
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise ValueError("Enter a valid time zone, for example Asia/Kolkata.") from None
+        return value
+
+    @model_validator(mode="after")
+    def _ranges(self) -> "JobDraftArgs":
+        required = {skill.casefold() for skill in self.required_skills}
+        self.preferred_skills = [skill for skill in self.preferred_skills if skill.casefold() not in required]
+        if self.deadline is not None:
+            if self.deadline.tzinfo is None:
+                self.deadline = self.deadline.replace(tzinfo=timezone.utc)
+            if self.deadline <= datetime.now(timezone.utc):
+                raise ValueError("The application deadline must be in the future.")
+        return self
+
+
+class EmailDraftArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    application_id: str = Field(min_length=1, max_length=64)
+    email_type: Literal["shortlist", "rejection", "follow_up"]
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class ShortlistArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+    limit: int | None = Field(default=None, ge=1, le=500, description="How many to shortlist; defaults to the job's setting.")
+    move_to_screening: bool = False
+
+
+# --- Helpers -------------------------------------------------------------------------------------
+
+def _ok(result: dict) -> dict:
+    """Turn the recruitment helpers' {"error": ...} results into errors the assistant explains."""
+    if isinstance(result, dict) and result.get("error"):
+        status = 404 if "not found" in str(result["error"]).lower() else 422
+        raise HTTPException(status_code=status, detail=str(result["error"]))
+    return result
+
+
+# Words that name no particular job ("for the job", "for this role").
+NON_TITLE_WORDS = frozenset({"the", "this", "that", "our", "a", "an", "job", "jobs", "role", "roles", "position", "positions", "opening",
+                             "openings", "posting", "postings", "vacancy", "all", "candidates", "candidate", "applicants", "it"})
+
+
+def _names_job(job: dict, hint: str) -> bool:
+    """Whether a hint actually names this job. The resolver returns the only job for any hint, which isn't enough."""
+    from app.api.v1.interview_workflow import GENERIC_ROLE_WORDS, _normalized_words, _token_match
+
+    hint_words = [w for w in _normalized_words(hint, job_title=True) if w not in NON_TITLE_WORDS]
+    if not hint_words:
+        return True  # "for the job": the only job is the one meant
+    title_words = _normalized_words(job.get("title", ""), job_title=True)
+    if "".join(title_words) and "".join(title_words) in "".join(hint_words):
+        return True
+    distinctive = [w for w in title_words if w not in GENERIC_ROLE_WORDS and not w.isdigit()] or title_words
+    return any(_token_match(word, hint_words) >= 0.82 for word in distinctive)
+
+
+def _job(db: Database, hint: str | None, required: bool = True) -> dict | None:
+    """The job a hint refers to (id or title words). Ambiguity becomes a question for the person.
+
+    Not required (summaries): a hint that names no job means all jobs.
+    """
+    from app.api.v1.interview_workflow import _resolve_job_candidates
+
+    hint = (hint or "").strip()
+    if hint:
+        by_id = db[JOBS].find_one({"_id": hint})
+        if by_id:
+            return by_id
+    job, matches = _resolve_job_candidates(db, hint, None)
+    if job is not None and hint and not _names_job(job, hint):
+        if not required:
+            return None
+        titles = "; ".join(item.get("title") or "Untitled" for item in db[JOBS].find({"status": {"$ne": "archived"}}, {"title": 1}).limit(8))
+        raise HTTPException(status_code=422, detail=f"No job matches \"{hint[:80]}\". Jobs: {titles}.")
+    if job is not None and (hint or len(matches) == 1):
+        return job
+    if not required and (not hint or not matches):  # "hiring summary for this week": no job named, so all jobs
+        return None
+    if len(matches) > 1:
+        titles = "; ".join(item.get("title") or "Untitled" for item in matches[:8])
+        raise HTTPException(status_code=422, detail=f"Several jobs match: {titles}. Which one do you mean?")
+    if not db[JOBS].count_documents({}):
+        raise HTTPException(status_code=422, detail="There are no job postings yet. Ask me to create one, for example \"create a job for Data Analyst\".")
+    raise HTTPException(status_code=422, detail="Which job do you mean? Give its title, for example \"for Backend Engineer\".")
+
+
+def _application_label(db: Database, application: dict) -> str:
+    candidate = db[CANDIDATES].find_one({"_id": application.get("candidate_id")}, {"name": 1}) or {}
+    job = db[JOBS].find_one({"_id": application.get("job_id")}, {"title": 1}) or {}
+    return f"{candidate.get('name', 'this candidate')} ({job.get('title', 'unknown job')})"
+
+
+# --- Reads ---------------------------------------------------------------------------------------
+
+def list_jobs(db: Database, user: dict, args: JobListArgs) -> dict:
+    return agent_tools.list_jobs(db, args.model_dump(exclude_none=True))
+
+
+def hiring_summary(db: Database, user: dict, args: JobArgs) -> dict:
+    job = _job(db, args.job, required=False) if args.job else None
+    summary = agent_tools.hiring_summary(db, {"job_id": job["_id"]} if job else {}, None)
+    if job:
+        jobs_by_status = {job.get("status") or "draft": 1}
+    else:
+        jobs_by_status = {row["_id"] or "draft": row["count"]
+                          for row in db[JOBS].aggregate([{"$group": {"_id": "$status", "count": {"$sum": 1}}}])}
+    return {**summary, "job_title": job["title"] if job else None, "jobs_by_status": jobs_by_status}
+
+
+def search_applications(db: Database, user: dict, args: SearchApplicationsArgs) -> dict:
+    job = _job(db, args.job) if args.job else None
+    payload = {"query": args.query or "", "stage": args.stage, "limit": args.limit}
+    return _ok(recruitment_agent._search_applications(db, {k: v for k, v in payload.items() if v not in (None, "")},
+                                                      job["_id"] if job else None))
+
+
+def application_details(db: Database, user: dict, args: ApplicationArgs) -> dict:
+    return _ok(recruitment_agent._application_details(db, args.application_id))
+
+
+def interview_outcomes(db: Database, user: dict, args: OutcomeArgs) -> dict:
+    job = _job(db, args.job)
+    payload = {"job_id": job["_id"], "round_name": args.round_name, "outcome": args.outcome}
+    return _ok(agent_tools.list_interview_outcomes(db, {k: v for k, v in payload.items() if v}, None, args.round_name or ""))
+
+
+def resume_evidence(db: Database, user: dict, args: EvidenceArgs) -> dict:
+    job = _job(db, args.job)
+    return _ok(recruitment_agent._semantic_search(db, job["_id"], args.query, args.limit))
+
+
+def prepare_interview_schedule(db: Database, user: dict, args: ScheduleArgs) -> dict:
+    """Saves a scheduling plan for HR to confirm; books nothing."""
+    result = recruitment_agent._schedule_plan(db, {}, user, args.instruction, None, None)
+    if result.get("status") == "clarification_required":
+        raise HTTPException(status_code=422, detail=result["clarifying_question"])
+    return _ok(result)
+
+
+# --- Changes (proposals) -------------------------------------------------------------------------
+
+def summarize_stage(db: Database, user: dict, args: StageArgs) -> str:
+    application, problem = agent_tools.check_stage_change(db, args.application_id, args.stage)
+    _ok(problem or {})
+    return (f"Move {_application_label(db, application)} from {application.get('stage', 'unknown').replace('_', ' ')} "
+            f"to {args.stage.replace('_', ' ')}.")
+
+
+def set_application_stage(db: Database, user: dict, args: StageArgs) -> dict:
+    application, problem = agent_tools.check_stage_change(db, args.application_id, args.stage)  # it may have moved since
+    _ok(problem or {})
+    return agent_tools.apply_stage_change(db, user, application, args.stage)
+
+
+def _check_title_free(db: Database, title: str) -> None:
+    if db[JOBS].find_one({"title_normalized": title.strip().lower()}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail=f"A job called \"{title}\" already exists. Choose another title.")
+
+
+def prepare_job_draft(db: Database, user: dict, args: JobDraftArgs) -> JobDraftArgs:
+    """Fill every field HR left empty with a suggestion (AI when set up), so HR reviews one complete posting."""
+    _check_title_free(db, args.title)
+    given = args.model_dump(exclude={"assumed"})
+    suggested, assumed = job_suggestions.suggest_job_fields(db, args.title, given, job_suggestions.get_suggestion_llm())
+    return JobDraftArgs.model_validate({**given, **suggested, "assumed": assumed})
+
+
+def edit_job_draft(db: Database, user: dict, before: JobDraftArgs, after: JobDraftArgs) -> JobDraftArgs:
+    """HR edited the card: what they changed is theirs now, no longer a suggestion. Never calls the model."""
+    if after.title.strip().lower() != before.title.strip().lower():
+        _check_title_free(db, after.title)
+    old, new = before.model_dump(exclude={"assumed"}), after.model_dump(exclude={"assumed"})
+    changed = {key for key in new if new[key] != old[key]}
+    return after.model_copy(update={"assumed": [key for key in before.assumed if key not in changed]})
+
+
+def _deadline_text(value: datetime | None) -> str:
+    return value.astimezone(IST).strftime("%d %b %Y") if value else "none"
+
+
+def _experience_text(low: float | None) -> str | None:
+    return f"{low:g}+ years" if low else ("open to freshers" if low == 0 else None)
+
+
+def summarize_job_draft(db: Database, user: dict, args: JobDraftArgs) -> str:
+    where = f" ({args.department})" if args.department else ""
+    parts = [f"Save the job posting \"{args.title}\"{where} as a draft."]
+    experience = _experience_text(args.minimum_experience)
+    if experience:
+        parts.append(f"Experience: {experience}.")
+    if args.required_skills:
+        parts.append(f"Required skills: {', '.join(args.required_skills[:8])}.")
+    parts.append(f"Deadline: {_deadline_text(args.deadline)}.")
+    if not (args.description or args.responsibilities):
+        parts.append("It has no description yet: add one before publishing.")
+    else:
+        parts.append("Publish it from Recruitment once it is saved.")
+    return " ".join(parts)
+
+
+def create_job_draft(db: Database, user: dict, args: JobDraftArgs) -> dict:
+    return _ok(agent_tools.save_job_draft(db, user, args.model_dump(exclude_none=True, exclude={"assumed"})))
+
+
+def summarize_email_draft(db: Database, user: dict, args: EmailDraftArgs) -> str:
+    _ok(recruitment_agent.check_email_draft(db, args.model_dump()) or {})
+    application = db[APPLICATIONS].find_one({"_id": args.application_id})
+    kind = args.email_type.replace("_", " ")
+    return (f"Save a {kind} email draft to {_application_label(db, application)}: \"{args.subject}\". "
+            "Nothing is sent: review and send it from the candidate's page.")
+
+
+def draft_candidate_email(db: Database, user: dict, args: EmailDraftArgs) -> dict:
+    _ok(recruitment_agent.check_email_draft(db, args.model_dump()) or {})
+    return _ok(recruitment_agent.save_email_draft(db, args.model_dump(), user, source="hr_assistant"))
+
+
+def summarize_shortlist(db: Database, user: dict, args: ShortlistArgs) -> str:
+    job = _job(db, args.job)
+    count = db[APPLICATIONS].count_documents({"job_id": job["_id"]})
+    if not count:
+        raise HTTPException(status_code=422, detail=f"\"{job['title']}\" has no applications to shortlist yet.")
+    move = " and move the eligible candidates to screening" if args.move_to_screening else ""
+    top = f"the top {args.limit}" if args.limit else "a shortlist"
+    return (f"Rank the {count} application(s) for \"{job['title']}\" against the job description and save {top}{move}. "
+            "Earlier shortlist results for this job are replaced.")
+
+
+def prepare_shortlist(db: Database, user: dict, args: ShortlistArgs) -> ShortlistArgs:
+    """Store the job's id, so confirming ranks the job the summary named even if jobs change in between."""
+    return args.model_copy(update={"job": _job(db, args.job)["_id"]})
+
+
+def shortlist_candidates(db: Database, user: dict, args: ShortlistArgs) -> dict:
+    job = _job(db, args.job)
+    return _ok(agent_tools.run_shortlist(db, user, job, args.limit, args.move_to_screening))
+
+
+# Guards: a change must be something HR asked for in their own words, as the older Recruitment assistant requires.
+def _said(message: str, pattern: str) -> bool:
+    return bool(re.search(pattern, message or "", re.I))
+
+
+def guard_stage(args: StageArgs, message: str) -> str | None:
+    if args.stage == "rejected" and not _said(message, r"\breject"):
+        return "To reject a candidate, say so in your message, for example \"reject application <ref>\"."
+    if not _said(message, r"\b(move|mark|set|change|advance|put|promote|reject\w*|stage|hire|offer)\b"):
+        return "Say which change you want, for example \"move application <ref> to screening\"."
+    return None
+
+
+def guard_job_draft(args: JobDraftArgs, message: str) -> str | None:
+    if not _said(message, r"\b(create|draft|new|add|open|post|set up)\b"):
+        return "Ask for the job posting explicitly, for example \"create a job for Data Analyst\"."
+    return None
+
+
+def guard_email(args: EmailDraftArgs, message: str) -> str | None:
+    if not _said(message, r"\b(e-?mails?|mail|write|draft|message|letter)\b"):
+        return "Ask for the email explicitly, for example \"draft a rejection email for <name>\"."
+    return None
+
+
+def guard_shortlist(args: ShortlistArgs, message: str) -> str | None:
+    if not _said(message, r"\b(shortlist|rank|screen|re-?rank)\b"):
+        return "Ask for the shortlist explicitly, for example \"shortlist candidates for Data Analyst\"."
+    if args.move_to_screening and not _said(message, r"\b(move|advance|promote|screening)\b"):
+        return "Shortlisting doesn't move anyone unless you ask: say \"and move them to screening\"."
+    return None
+
+
+RECRUITMENT_TOOLS = [
+    Tool("list_jobs", "recruitment", "Job postings with status, application counts and interview rounds.", HR, "read", JobListArgs, list_jobs),
+    Tool("hiring_summary", "recruitment", "Applications by stage, upcoming interviews, pending evaluations and email problems, "
+         "for one job or all.", HR, "read", JobArgs, hiring_summary),
+    Tool("search_applications", "recruitment", "Search applications by candidate name, job or stage, ranked by ATS score.",
+         HR, "read", SearchApplicationsArgs, search_applications),
+    Tool("application_details", "recruitment", "One application: parsed resume, match evidence and missing criteria.",
+         HR, "read", ApplicationArgs, application_details),
+    Tool("interview_outcomes", "recruitment", "Recorded interview outcomes and feedback for a job, optionally one round.",
+         HR, "read", OutcomeArgs, interview_outcomes),
+    Tool("resume_evidence", "recruitment", "Search resumes for a job by meaning (needs embeddings and Pinecone).",
+         HR, "read", EvidenceArgs, resume_evidence),
+    Tool("prepare_interview_schedule", "recruitment", "Prepare an interview scheduling plan from HR's request. Books nothing: "
+         "HR reviews the plan and presses Confirm plan and book. Uses HR's own message.", HR, "read", ScheduleArgs,
+         prepare_interview_schedule, uses_message=True),
+    Tool("set_application_stage", "recruitment", "Propose moving one application to another stage. Needs confirmation. "
+         "Candidates reach the interview stage by booking an interview instead.", HR, "write", StageArgs, set_application_stage, summarize_stage, guard=guard_stage),
+    Tool("create_job_draft", "recruitment", "Propose an unpublished job posting. Pass the title and only the details HR gave; "
+         "every other field (description, responsibilities, skills, experience, department, deadline) is drafted "
+         "automatically and HR reviews it on a card with Accept, Edit and Reject. Ask for the title if HR didn't give one.",
+         HR, "write", JobDraftArgs, create_job_draft, summarize_job_draft, prepare=prepare_job_draft, guard=guard_job_draft,
+         edit=edit_job_draft),
+    Tool("draft_candidate_email", "recruitment", "Propose saving an email draft to a candidate (never sent here). No internal scores "
+         "or HR notes in it. Needs confirmation.", HR, "write", EmailDraftArgs, draft_candidate_email, summarize_email_draft, guard=guard_email),
+    Tool("shortlist_candidates", "recruitment", "Propose ranking a job's applications against its description and saving the "
+         "shortlist (optionally moving eligible ones to screening). Needs confirmation.", HR, "write", ShortlistArgs,
+         shortlist_candidates, summarize_shortlist, prepare=prepare_shortlist, guard=guard_shortlist),
+]

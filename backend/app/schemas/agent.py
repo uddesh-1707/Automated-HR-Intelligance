@@ -23,6 +23,14 @@ class AgentAction(BaseModel):
     result: dict | None = None
     error: str | None = None
     conversation_id: str | None = None
+    editable: bool = False
+    args: dict | None = None
+    awaiting: str | None = None
+
+
+class AgentActionEdit(BaseModel):
+    """Only the fields that change; the tool's own arguments model validates the result."""
+    args: dict = Field(min_length=1, max_length=20)
 
 
 class ToolCallSummary(BaseModel):
@@ -34,8 +42,10 @@ class ChatResponse(BaseModel):
     conversation_id: str
     reply: str
     domain: str
+    specialist: str = "general"  # time, people, payroll, documents, recruitment or general
     mode: Literal["rules", "llm"]
     actions: list[AgentAction]
+    plans: list[dict] = []  # interview scheduling plans prepared in this reply; HR confirms them separately
     tool_calls: list[ToolCallSummary]
 
 
@@ -50,6 +60,7 @@ class ConversationSummary(BaseModel):
     id: str
     title: str
     domain: str | None = None
+    specialist: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -66,6 +77,7 @@ class ConversationMessage(BaseModel):
     content: str
     at: datetime
     action_ids: list[str] = Field(default_factory=list)
+    specialist: str | None = None
 
 
 class ConversationRead(ConversationSummary):

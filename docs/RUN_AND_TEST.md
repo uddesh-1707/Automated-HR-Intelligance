@@ -58,6 +58,12 @@ cd frontend && npm run build                                                  # 
 
 CI (`.github/workflows/ci.yml`) runs the same three on every push.
 
+The backend tests include the HR assistant's **routing evaluation** (`backend/tests/agent_eval/`, Phase 1): 287 real-style questions, each with the specialist and first tool expected. To print its report (accuracy per role and every miss):
+
+```bash
+cd backend && ./.venv/Scripts/python.exe -m pytest tests/agent_eval -s -q -p no:cacheprovider
+```
+
 ## 4. Testing a phase by hand without touching your real data
 
 Your real data is in the `peopleflow` database. For experiments, point a second backend at a throwaway database:
@@ -109,21 +115,36 @@ Browser (React)  ──HTTP/JSON──►  FastAPI routers (backend/app/api/v1) 
 
 ## 6. How the agents work
 
-There are two assistants today. Phases 1 to 6 of [the plan](MULTI_AGENT_HRMS_PLAN.md) split the HR assistant into specialists.
+There are two assistants. Since Phase 1 the HR assistant is a supervisor with specialists, and recruitment is one of them; the older Recruitment assistant still works on the Recruitment pages. Later phases of [the plan](MULTI_AGENT_HRMS_PLAN.md) add more specialists (policy, performance, onboarding, analytics).
 
 **HR assistant** (floating ✦ button for employees, "HR assistant" page for HR):
 
 1. You write a message, for example "apply for casual leave tomorrow because of a family function".
-2. The **supervisor** (`services/agent/supervisor.py`) picks the area from the words before any reason ("because", "due to", ...). Without an LLM it answers with rules (dates such as `2026-12-10`, `12 Dec`, `tomorrow`; leave types by code or name). With `LLM_*` set it lets the LLM call tools, falling back to rules if the provider fails.
-3. **Tools** (`services/agent/tools.py`) wrap the same service functions the screens use. Each declares which roles may use it, checked when offered and again when run. Identity always comes from your session: no tool takes an employee id.
+2. The **supervisor** (`services/agent/supervisor.py`) picks the area from the words before any reason ("because", "due to", ...) and hands the message to a **specialist** (`services/agent/specialists.py`):
+
+   | Specialist | Handles | Who |
+   |---|---|---|
+   | Time | leave and attendance | everyone |
+   | People | directory, headcount | everyone (HR search) |
+   | Payroll | own payslips | everyone |
+   | Documents | own documents | everyone |
+   | Recruitment | jobs, candidates, shortlists, interview outcomes, scheduling | admin, recruiter |
+   | General | greetings, notifications, anything else | everyone |
+
+   The specialist works with **only its own tools** (plus notifications). A specialist you may not use (an employee asking about candidates) is answered by General, which explains what it can do. Follow-ups stay with the same specialist. The chat labels each answer with the specialist.
+   - Without an LLM the specialist answers with rules (`services/agent/rules.py`: dates such as `2026-12-10`, `12 Dec`, `tomorrow`; leave types by code or name; candidate references).
+   - With an LLM configured (`LLM_*`, or the older `AGENT_*` names) the LLM calls the specialist's tools, falling back to rules if the provider fails.
+3. **Tools** (`services/agent/tools.py`, recruitment ones in `recruitment_tools.py`) wrap the same service functions the screens use. Each declares which roles may use it, checked when offered and again when run. Identity always comes from your session: no tool takes an employee id.
 4. **Reads** answer straight away (your leave balance, today's attendance, your payslips, ...). No salary, bank or identity data goes to the LLM.
 5. **Writes** never run directly. The assistant stores a **proposal** and shows an action card. Only you can press **Confirm**. The server then re-checks your account and the arguments, runs the service function once, and writes an audit entry. Unconfirmed proposals expire after 30 minutes.
+6. **Interview scheduling** saves a plan and books nothing; the chat shows the plan with **Confirm plan and book** (the plan's own confirmation, as on the Interviews pages).
+7. Each reply is traced in `agent_runs` (tool names, status, timings and the specialist; never the results).
 
-**Recruitment assistant** (Recruitment pages): answers questions about jobs and applications, and prepares interview plans and candidate emails that HR confirms before anything is booked or sent.
+**Recruitment assistant** (✦ on the Recruitment pages, `POST /recruitment/assistant`): the older assistant, kept working. It answers questions about jobs and applications, and prepares interview plans and candidate emails that HR confirms before anything is booked or sent.
 
 ## 7. Phase log
 
 | Phase | What it delivers | Notes |
 |---|---|---|
 | 0 | Close open risks: verified employee signup, admin-only leave decisions, emailed invitations, paginated recruitment lists, reliable reminder retries | [phases/PHASE_0.md](phases/PHASE_0.md) |
-| 1 | Agent platform v2: real specialists | not started |
+| 1 | Agent platform v2: specialists (Time, People, Payroll, Documents, Recruitment, General), recruitment inside the HR assistant, routing evaluation | [phases/PHASE_1.md](phases/PHASE_1.md) |

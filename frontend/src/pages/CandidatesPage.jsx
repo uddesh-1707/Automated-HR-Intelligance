@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import { EmptyState, ErrorMessage, StageBadge } from "../components/Feedback";
 import { useToast } from "../components/Toast";
 import { useDataRefresh } from "../services/events";
+import JobFields from "../components/JobFields";
+import { changedFields, formFromJob, jobBody } from "../services/jobForm";
 
 const PAGE_SIZE = 25;
-
 export default function CandidatesPage() {
   const [items, setItems] = useState([]);
   const [jobs, setJobs] = useState([]);
@@ -21,19 +22,12 @@ export default function CandidatesPage() {
   const [notice, setNotice] = useState("");
   const toast = useToast();
   const [loading, setLoading] = useState(true);
+  // New jobs are drafted by the HR assistant; the form here only edits an existing job (null: no form).
+  const [editingJob, setEditingJob] = useState(null);
   const [jobTitle, setJobTitle] = useState("");
-  const [jobDetails, setJobDetails] = useState({
-    department: "",
-    description: "",
-    responsibilities: "",
-    required_skills: "",
-    preferred_skills: "",
-    minimum_experience: "",
-    maximum_experience: "",
-    deadline: "",
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-  });
-  const [creating, setCreating] = useState(false);
+  const [jobDetails, setJobDetails] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const formRef = useRef(null);
   const [shortlist, setShortlist] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
@@ -52,35 +46,38 @@ export default function CandidatesPage() {
   }, [search, stage, page]);
   useEffect(() => { load(); }, [load]);
   useDataRefresh(() => load(), { interval: 0 });
-  async function createJob(event) {
+  function closeEditor() {
+    setEditingJob(null);
+    setJobTitle("");
+    setJobDetails(null);
+  }
+  function startEdit(job) {
+    setEditingJob(job);
+    setJobTitle(job.title);
+    setJobDetails(formFromJob(job));
+    setError("");
+    formRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
+  async function saveJob(event) {
     event.preventDefault();
-    setCreating(true);
+    setSaving(true);
     setError("");
     try {
-      await apiRequest("/recruitment/jobs", {
-        method: "POST",
-        body: {
-          title: jobTitle,
-          department: jobDetails.department || null,
-          description: jobDetails.description || null,
-          responsibilities: jobDetails.responsibilities.split("\n").map(item => item.trim()).filter(Boolean),
-          required_skills: jobDetails.required_skills.split(",").map(item => item.trim()).filter(Boolean),
-          preferred_skills: jobDetails.preferred_skills.split(",").map(item => item.trim()).filter(Boolean),
-          minimum_experience: jobDetails.minimum_experience === "" ? null : Number(jobDetails.minimum_experience),
-          maximum_experience: jobDetails.maximum_experience === "" ? null : Number(jobDetails.maximum_experience),
-          deadline: jobDetails.deadline ? new Date(jobDetails.deadline).toISOString() : null,
-          timezone: jobDetails.timezone,
-          status: "draft"
-        }
-      });
-      toast.success(`"${jobTitle}" saved as a draft. Publish it to get a public application link.`);
-      setJobTitle("");
-      setJobDetails(current => ({ ...current, department: "", description: "", responsibilities: "", required_skills: "", preferred_skills: "", minimum_experience: "", maximum_experience: "", deadline: "" }));
-      load();
+      // PATCH is partial: send only the fields that differ from the job as it was loaded.
+      const changes = changedFields(jobBody(editingJob.title, formFromJob(editingJob)), jobBody(jobTitle, jobDetails));
+      if (Object.keys(changes).length) {
+        const updated = await apiRequest(`/recruitment/jobs/${editingJob.id}`, { method: "PATCH", body: changes });
+        setJobs(current => current.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+        toast.success(`"${updated.title}" updated.`);
+      } else {
+        toast.info("Nothing changed.");
+      }
+      closeEditor();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     } finally {
-      setCreating(false);
+      setSaving(false);
     }
   }
   async function changeJobStatus(job, action) {
@@ -149,25 +146,23 @@ export default function CandidatesPage() {
       <div className="page-heading"><div><div className="eyebrow">HIRING</div><h1>Recruitment</h1><p className="muted">Job postings, applications and resume shortlisting.</p></div><Link className="button button-primary" to="/google-forms">Application intake <span>↗</span></Link></div>
       <ErrorMessage>{error}</ErrorMessage>
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
-      <section className="panel job-create-panel">
-        <div className="job-create-intro"><div className="metric-icon green">＋</div><div><h3>Create a job posting</h3><p>Draft a role, define requirements, then publish its public application link.</p></div></div>
-        <form className="job-create-form job-create-expanded" onSubmit={createJob}>
-          <div className="job-form-grid">
-            <label>Job title<input required aria-label="Job title" minLength="2" maxLength="180" value={jobTitle} onChange={e => setJobTitle(e.target.value)} placeholder="e.g. Backend Developer" /></label>
-            <label>Department or team<input value={jobDetails.department} onChange={e => setJobDetails({ ...jobDetails, department: e.target.value })} placeholder="Engineering" /></label>
-            <label className="job-form-wide">Description<textarea rows="3" maxLength="10000" value={jobDetails.description} onChange={e => setJobDetails({ ...jobDetails, description: e.target.value })} placeholder="Describe the role and what success looks like" /></label>
-            <label>Required skills <small>Comma-separated</small><input value={jobDetails.required_skills} onChange={e => setJobDetails({ ...jobDetails, required_skills: e.target.value })} placeholder="Python, distributed systems" /></label>
-            <label>Preferred skills <small>Comma-separated</small><input value={jobDetails.preferred_skills} onChange={e => setJobDetails({ ...jobDetails, preferred_skills: e.target.value })} placeholder="AWS, Kubernetes" /></label>
-            <label className="job-form-wide">Responsibilities <small>One per line</small><textarea rows="3" value={jobDetails.responsibilities} onChange={e => setJobDetails({ ...jobDetails, responsibilities: e.target.value })} placeholder={"Build reliable services\nCollaborate across teams"} /></label>
-            <label>Minimum experience<input type="number" min="0" max="80" step="0.5" value={jobDetails.minimum_experience} onChange={e => setJobDetails({ ...jobDetails, minimum_experience: e.target.value })} /></label>
-            <label>Maximum experience<input type="number" min="0" max="80" step="0.5" value={jobDetails.maximum_experience} onChange={e => setJobDetails({ ...jobDetails, maximum_experience: e.target.value })} /></label>
-            <label>Application deadline<input type="datetime-local" value={jobDetails.deadline} onChange={e => setJobDetails({ ...jobDetails, deadline: e.target.value })} /></label>
-            <label>Timezone<input value={jobDetails.timezone} onChange={e => setJobDetails({ ...jobDetails, timezone: e.target.value })} /></label>
-          </div>
-          <button className="button button-dark" disabled={creating}>{creating ? "Saving…" : "Save as draft"}</button>
-        </form>
+      <section className="panel job-create-panel" ref={formRef}>
+        {editingJob ? <>
+          <div className="job-create-intro"><div className="metric-icon green">✎</div><div><h3>Edit “{editingJob.title}”</h3><p>{editingJob.status === "published" ? "Changes show on the public application form straight away." : "Add a description or responsibilities before publishing."}</p></div></div>
+          <form className="job-create-form job-create-expanded" onSubmit={saveJob} aria-label="Edit job">
+            <JobFields title={jobTitle} onTitle={setJobTitle} details={jobDetails} onDetails={setJobDetails} />
+            <div className="job-form-actions">
+              <button type="button" className="button button-quiet" onClick={closeEditor} disabled={saving}>Cancel</button>
+              <button className="button button-dark" disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>
+            </div>
+          </form>
+        </> : <div className="job-create-intro job-create-assistant">
+          <div className="metric-icon green">✦</div>
+          <div><h3>New job posting</h3><p>Ask the HR assistant, for example “Create a job for Data Analyst with 2-4 years, skills: SQL, Power BI”. It drafts the description, responsibilities, skills, experience and deadline for you to accept, edit or reject.</p></div>
+          <Link className="button button-primary" to="/assistant">Open HR assistant</Link>
+        </div>}
       </section>
-      {jobs.length > 0 && <section className="jobs-overview"><div className="panel-heading"><div><div className="eyebrow">OPENINGS</div><h2>Job postings <span className="count-pill">{jobs.length}</span></h2></div></div><div className="job-cards">{jobs.map(job => <article className="panel job-card" key={job.id}><div className="job-card-heading"><div><h3>{job.title}</h3><p>{job.department || "Team not specified"} · {job.application_count} application{job.application_count === 1 ? "" : "s"}</p></div><span className={`badge job-status-${job.status}`}>{job.status}</span></div>{job.deadline && <div className="job-deadline">Deadline · {new Date(job.deadline).toLocaleString(undefined, { timeZone: job.timezone })}</div>}{job.public_url && <div className="job-public-link"><a href={`${window.location.origin}/apply/${job.public_url.split("/").pop()}`} target="_blank" rel="noreferrer">Open public form ↗</a><button className="button button-quiet button-small" onClick={() => copyLink(job.public_url.split("/").pop())}>Copy link</button></div>}<div className="job-card-actions">{job.status === "draft" && <button className="button button-primary button-small" onClick={() => changeJobStatus(job, "publish")}>Publish role</button>}{job.status === "published" && <button className="button button-quiet button-small" onClick={() => changeJobStatus(job, "close")}>Close applications</button>}{job.status === "closed" && <button className="button button-quiet button-small" onClick={() => changeJobStatus(job, "archive")}>Archive</button>}<button className="button button-quiet button-small" onClick={() => { setStage(""); setSearch(job.title); }}>View applicants</button><button className="button button-quiet button-small" onClick={() => openShortlist(job)}>Shortlist resumes</button><button className="button button-quiet button-small danger-text" onClick={() => deleteJob(job)}>Delete form</button></div></article>)}</div></section>}
+      {jobs.length > 0 && <section className="jobs-overview"><div className="panel-heading"><div><div className="eyebrow">OPENINGS</div><h2>Job postings <span className="count-pill">{jobs.length}</span></h2></div></div><div className="job-cards">{jobs.map(job => <article className="panel job-card" key={job.id}><div className="job-card-heading"><div><h3>{job.title}</h3><p>{job.department || "Team not specified"} · {job.application_count} application{job.application_count === 1 ? "" : "s"}</p></div><span className={`badge job-status-${job.status}`}>{job.status}</span></div>{job.deadline && <div className="job-deadline">Deadline · {new Date(job.deadline).toLocaleString(undefined, { timeZone: job.timezone })}</div>}{job.public_url && <div className="job-public-link"><a href={`${window.location.origin}/apply/${job.public_url.split("/").pop()}`} target="_blank" rel="noreferrer">Open public form ↗</a><button className="button button-quiet button-small" onClick={() => copyLink(job.public_url.split("/").pop())}>Copy link</button></div>}<div className="job-card-actions">{job.status === "draft" && <button className="button button-primary button-small" onClick={() => changeJobStatus(job, "publish")}>Publish role</button>}{job.status === "published" && <button className="button button-quiet button-small" onClick={() => changeJobStatus(job, "close")}>Close applications</button>}{job.status === "closed" && <button className="button button-quiet button-small" onClick={() => changeJobStatus(job, "archive")}>Archive</button>}{(job.status === "draft" || job.status === "published") && <button className="button button-quiet button-small" onClick={() => startEdit(job)}>Edit details</button>}<button className="button button-quiet button-small" onClick={() => { setStage(""); setSearch(job.title); }}>View applicants</button><button className="button button-quiet button-small" onClick={() => openShortlist(job)} disabled={!job.application_count} title={job.application_count ? undefined : "No applications to shortlist yet"}>Shortlist resumes</button><button className="button button-quiet button-small danger-text" onClick={() => deleteJob(job)}>Delete form</button></div></article>)}</div></section>}
       {shortlist && <section className="panel shortlist-panel" aria-label="Resume shortlisting">
         <div className="panel-heading"><div><div className="eyebrow">EXPLAINABLE RESUME SHORTLISTING</div><h2>{shortlist.job.title}</h2><p className="muted">Resumes are compared with the job description, required and preferred skills and responsibilities, using synonyms, semantic similarity and an optional LLM check. Missing evidence is never treated as proof of a missing skill.</p></div><button className="button button-quiet button-small" onClick={() => setShortlist(null)}>Close</button></div>
         <div className="shortlist-controls"><label>Shortlist size<input type="number" min="1" max="500" value={shortlist.limit} onChange={event => setShortlist({ ...shortlist, limit: event.target.value })} /></label><button className="button button-primary" disabled={shortlist.busy} onClick={() => runShortlist(false)}>{shortlist.busy ? "Assessing resumes…" : "Run shortlisting"}</button><button className="button button-quiet" disabled={shortlist.busy} onClick={() => runShortlist(true)}>Run and move shortlisted to Screening</button></div>

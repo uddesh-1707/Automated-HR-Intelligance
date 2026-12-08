@@ -14,7 +14,9 @@ from fastapi import APIRouter, HTTPException, Query
 from app.api.deps import CurrentUser
 from app.core.config import settings
 from app.core.database import MongoDatabase
-from app.schemas.agent import AgentAction, AgentActionPage, ActionStatus, ChatRequest, ChatResponse, ConversationPage, ConversationRead
+from app.schemas.agent import (
+    AgentAction, AgentActionEdit, AgentActionPage, ActionStatus, ChatRequest, ChatResponse, ConversationPage, ConversationRead,
+)
 from app.services.agent import actions, store, supervisor
 
 router = APIRouter()
@@ -66,6 +68,13 @@ def read_conversation(conversation_id: str, db: MongoDatabase, user: CurrentUser
 def list_actions(db: MongoDatabase, user: CurrentUser, status: ActionStatus | None = None,
                  page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100)) -> dict:
     return actions.list_actions(db, user, status, page, page_size)
+
+
+@router.patch("/actions/{action_id}", response_model=AgentAction)
+def edit_action(action_id: str, data: AgentActionEdit, db: MongoDatabase, user: CurrentUser) -> dict:
+    """Change an open proposal before confirming it (job drafts only); only the fields sent change."""
+    _enabled()
+    return actions.edit(db, user, action_id, data.args)
 
 
 @router.post("/actions/{action_id}/confirm", response_model=AgentAction)

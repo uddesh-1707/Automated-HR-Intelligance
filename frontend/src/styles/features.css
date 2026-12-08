@@ -34,6 +34,7 @@
 .job-create-form input { flex: 1; min-width: 0; }
 .job-create-expanded { display: block; min-width: 100%; }
 .job-create-expanded > .button { display: flex; margin-left: auto; }
+.job-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .job-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
 .job-form-wide { grid-column: 1 / -1; }
 .jobs-overview { margin: 26px 0; }
@@ -258,6 +259,8 @@
 .agent-message-user { align-items: flex-end; }
 .agent-bubble { max-width: 88%; padding: 10px 13px; white-space: pre-wrap; line-height: 1.5; font-size: .9rem; border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: 0; }
 .agent-message-user .agent-bubble { background: var(--ink-strong); color: #000; border-color: var(--ink-strong); }
+.agent-specialist { font-family: var(--font-mono); font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.agent-plan { max-width: 88%; }
 .agent-action { max-width: 88%; padding: 13px 14px; border: 1px solid var(--accent); border-left-width: 3px; background: var(--bg); border-radius: 0; }
 .agent-action p { margin: 6px 0 10px; }
 .agent-action .form-actions { justify-content: flex-end; }
@@ -434,3 +437,18 @@ button.att-cell:hover { background: var(--surface-3); }
 .att-calendar > *, .date-calendar-grid > * { outline: 1px solid var(--line); }
 .att-calendar > .att-blank { outline-color: transparent; }
 .att-today { outline: 1px solid var(--accent) !important; z-index: 1; position: relative; }
+
+/* ---------- Job drafts (HR assistant card, Recruitment edit form) ---------- */
+.job-suggested { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid var(--accent); color: var(--accent); font: 500 .68rem/1.4 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
+.agent-job-draft { max-width: 100%; }
+.agent-job-draft h3 { margin: 8px 0 10px; font-size: 1.05rem; }
+.agent-job-draft .job-form-grid { margin: 12px 0; }
+.agent-job-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; }
+.agent-job-facts dt { color: var(--muted); font-size: .78rem; }
+.agent-job-facts dd { margin: 2px 0 0; }
+.agent-job-section { margin-bottom: 10px; }
+.agent-job-section strong { font-size: .85rem; }
+.agent-job-section p { margin: 4px 0 0; }
+.agent-job-section ul { margin: 4px 0 0; padding-left: 18px; }
+.job-create-assistant { flex-wrap: wrap; }
+.job-create-assistant > div:nth-child(2) { flex: 1; min-width: 240px; }

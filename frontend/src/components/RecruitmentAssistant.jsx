@@ -179,7 +179,7 @@ function JobChoices({ jobs, busy, onSelectJob }) {
   );
 }
 
-function ToolResult({ tool, busy, onConfirm, onResend, onSelectJob }) {
+export function ToolResult({ tool, busy, onConfirm, onResend, onSelectJob }) {
   const result = tool.result;
   if (!result) return <small>Tool {tool.name}: {tool.status}</small>;
   if (result.error) return <p role="status">Tool {tool.name} could not complete: {result.error}</p>;

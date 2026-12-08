@@ -192,7 +192,9 @@ def test_self_signup_without_email_points_to_hr(client, admin_headers):
 
 def test_self_signup_links_expire_and_only_the_newest_works(client, admin_headers, mailbox, monkeypatch):
     _add_employee(client, admin_headers)
-    start = datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
+    # Anchored to the real clock: mongomock applies the TTL index on expires_at against real time, so a fixed past
+    # date would let the record "expire" before the cooldown check once that date is a day old.
+    start = datetime.now(timezone.utc).replace(microsecond=0)
     monkeypatch.setattr(accounts, "_now", lambda: start)
     _start(client)
     _start(client)  # within a minute: no second email

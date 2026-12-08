@@ -224,7 +224,9 @@ def test_hr_scope_and_salary_privacy(client, admin_headers, recruiter_headers, t
                  headers=admin_headers)
     found = _chat(client, recruiter_headers, "find Asha")
     assert "Asha Rao" in found["reply"] and "1200000" not in found["reply"]
-    assert "recruitment assistant" in _chat(client, recruiter_headers, "shortlist candidates for the job")["reply"].lower()
+    # Phase 1: recruitment is answered here by the Recruitment specialist (it used to point to a separate assistant).
+    shortlist = _chat(client, recruiter_headers, "shortlist candidates for the job")
+    assert shortlist["specialist"] == "recruitment" and "no job postings" in shortlist["reply"].lower()
     assert "own records" in _chat(client, team["asha"][1], "find Mira")["reply"]
     assert "payroll page" in _chat(client, recruiter_headers, "show salary")["reply"].lower()
     # Admins see salary in the directory; it is never in the assistant's people search, for any role.

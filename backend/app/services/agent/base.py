@@ -1,0 +1,55 @@
+"""The tool contract shared by every specialist's tools (``tools.py``, ``recruitment_tools.py``)."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel
+from pymongo.database import Database
+
+HR_ROLES = frozenset({"admin", "recruiter"})
+EMPLOYEE = frozenset({"employee"})
+HR = HR_ROLES
+EVERYONE = HR_ROLES | EMPLOYEE
+LEAVE_DECIDERS = frozenset({"admin", "employee"})  # recruiters can't decide leave (it changes pay); managers are employees
+
+Domain = Literal["leave", "attendance", "people", "documents", "payroll", "notifications", "recruitment"]
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    domain: Domain
+    description: str
+    roles: frozenset[str]
+    kind: Literal["read", "write"]
+    args: type[BaseModel]
+    handler: Callable[[Database, dict, Any], Any]
+    # Write tools: a one-line description of exactly what will happen, shown before the person confirms.
+    summarize: Callable[[Database, dict, Any], str] | None = None
+    # Write tools: turn hints (a job title) into stable ids before the proposal is stored, so Confirm acts on what was shown.
+    prepare: Callable[[Database, dict, Any], Any] | None = None
+    # Write tools: a problem when the person's own message doesn't ask for this change (the model's words don't count).
+    guard: Callable[[Any, str], str | None] | None = None
+    # Read tools that act on the person's own words (interview scheduling): their message replaces the model's text, and
+    # the tool runs at most once per reply.
+    uses_message: bool = False
+    # Write tools whose proposal the person may change before confirming (a job draft): (db, user, before, after) ->
+    # the args to store. Only tools with this hook are editable; the guard and prepare do not run again on an edit.
+    edit: Callable[[Database, dict, Any, Any], Any] | None = None
+
+    @property
+    def editable(self) -> bool:
+        return self.edit is not None
+
+    def allowed(self, user: dict) -> bool:
+        if user.get("role") not in self.roles:
+            return False
+        # Self-service tools need the account to be linked to an employee record.
+        return not (self.roles <= EMPLOYEE and not user.get("employee_id"))
+
+    def schema(self) -> dict:
+        """OpenAI-style function definition (the canonical format of services.llm)."""
+        parameters = self.args.model_json_schema()
+        parameters.pop("title", None)
+        return {"type": "function", "function": {"name": self.name, "description": self.description, "parameters": parameters}}

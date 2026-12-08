@@ -42,6 +42,28 @@ describe("AgentChat", () => {
     window.removeEventListener("hrms:data-changed", changed);
   });
 
+  it("says a job draft takes a while and that a slow answer is still coming", async () => {
+    let finish;
+    mocks.apiRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<AgentChat />);
+    ask("Create a job for Data Analyst");
+    expect(screen.getByRole("status").textContent).toContain("Drafting the job posting");
+    finish({ conversation_id: "c-2", reply: "Drafted.", domain: "recruitment", mode: "llm", actions: [], tool_calls: [] });
+    await screen.findByText("Drafted.");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    vi.useFakeTimers();
+    try {
+      mocks.apiRequest.mockReturnValueOnce(new Promise(() => {}));
+      ask("How many people work here?");
+      expect(screen.getByRole("status").textContent).toContain("Thinking");
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(screen.getByRole("status").textContent).toContain("Still working");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels a suggestion, keeps the conversation and shows errors", async () => {
     mocks.apiRequest
       .mockResolvedValueOnce({ conversation_id: "c-9", reply: "Check you in?", domain: "attendance", mode: "rules", actions: [{ ...proposal, id: "act-2", summary: "Check you in" }], tool_calls: [] })
@@ -58,5 +80,132 @@ describe("AgentChat", () => {
     ask("hello again");
     expect(await screen.findByText("The HR assistant is turned off.")).toBeTruthy();
     expect(mocks.apiRequest).toHaveBeenLastCalledWith("/agent/chat", { method: "POST", body: { message: "hello again", conversation_id: "c-9" } });
+  });
+
+  it("names the specialist and books a scheduling plan only after HR confirms it", async () => {
+    const plan = {
+      plan_id: "plan-1", status: "awaiting_confirmation", job_title: "Workflow Engineer",
+      round: { name: "Technical Interview 2", required_interviewers: [] }, timezone: "Asia/Kolkata",
+      window_start: "2026-12-07T03:30:00Z", window_end: "2026-12-11T12:30:00Z",
+      counts: { eligible: 1, awaiting_confirmation: 1, awaiting_evaluation: 0, unable_to_schedule: 0 },
+      items: [{ application_id: "app-1", candidate_name: "Pallavi Ranamale", status: "awaiting_confirmation" }]
+    };
+    mocks.apiRequest
+      .mockResolvedValueOnce({ conversation_id: "c-3", reply: "Schedule plan saved for HR review.", domain: "recruitment", specialist: "recruitment", mode: "rules", actions: [], plans: [plan], tool_calls: [] })
+      .mockResolvedValueOnce({ ...plan, status: "confirmed", counts: { ...plan.counts, awaiting_confirmation: 0, scheduled: 1 }, items: [{ ...plan.items[0], status: "scheduled" }] });
+
+    render(<AgentChat isHr />);
+    ask("schedule tech 2 for Pallavi");
+    expect(await screen.findByText("Recruitment")).toBeTruthy();
+    expect(screen.getByText(/Schedule proposal · Workflow Engineer · Technical Interview 2/)).toBeTruthy();
+    expect(mocks.apiRequest).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm plan and book" }));
+    await waitFor(() => expect(screen.getByText(/Pallavi Ranamale: scheduled/)).toBeTruthy());
+    expect(mocks.apiRequest).toHaveBeenLastCalledWith("/interviews/scheduling-plans/plan-1/confirm", { method: "POST" });
+    expect(screen.queryByRole("button", { name: "Confirm plan and book" })).toBeNull();
+  });
+
+  it("shows a drafted job with every field, saves edits to the proposal and accepts it", async () => {
+    const draft = {
+      id: "act-9", tool: "create_job_draft", domain: "recruitment", status: "proposed", editable: true,
+      summary: "Save the job posting \"QA Lead\" (Engineering) as a draft.",
+      created_at: "2026-12-08T10:00:00Z", expires_at: "2026-12-08T10:30:00Z",
+      args: {
+        title: "QA Lead", department: "Engineering", description: "Own test strategy for the web platform.",
+        responsibilities: ["Plan regression suites", "Automate UI tests"], required_skills: ["Selenium", "Pytest"],
+        preferred_skills: ["Playwright"], minimum_experience: 4,
+        deadline: "2027-01-07T18:29:00Z", timezone: "Asia/Kolkata", assumed: ["description", "responsibilities", "department", "deadline"]
+      }
+    };
+    const edited = { ...draft, args: { ...draft.args, department: "Quality", assumed: ["description", "responsibilities", "deadline"] } };
+    mocks.apiRequest
+      .mockResolvedValueOnce({ conversation_id: "c-9", reply: "I drafted the \"QA Lead\" job posting.", domain: "recruitment", specialist: "recruitment", mode: "rules", actions: [draft], plans: [], tool_calls: [] })
+      .mockResolvedValueOnce(edited)
+      .mockResolvedValueOnce({ ...edited, status: "executed", editable: false, args: null, summary: "Save the job posting \"QA Lead\" (Quality) as a draft." });
+
+    render(<AgentChat isHr />);
+    ask("create a job for QA Lead");
+    const card = await screen.findByLabelText("Job posting draft");
+    expect(card.textContent).toContain("Own test strategy for the web platform.");
+    expect(card.textContent).toContain("Plan regression suites");
+    expect(card.textContent).toContain("4+ years");
+    expect(card.textContent).not.toContain("Maximum");
+    expect(card.textContent).toContain("07 Jan 2027");
+    expect(card.querySelectorAll(".job-suggested").length).toBe(4);
+    expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Department or team"), { target: { value: "Quality" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.getByLabelText("Job posting draft").textContent).toContain("Quality"));
+    // Only the changed field is sent; nothing is created yet.
+    expect(mocks.apiRequest).toHaveBeenNthCalledWith(2, "/agent/actions/act-9", { method: "PATCH", body: { args: { department: "Quality" } } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByText(/Saved as a draft: publish it from/)).toBeTruthy());
+    expect(mocks.apiRequest).toHaveBeenLastCalledWith("/agent/actions/act-9/confirm", { method: "POST" });
+  });
+
+  it("keeps one job draft card, on the newest reply, while the assistant asks its questions", async () => {
+    const base = {
+      id: "act-12", tool: "create_job_draft", domain: "recruitment", status: "proposed", editable: true, summary: "Save the job posting.",
+      created_at: "2026-12-08T10:00:00Z", expires_at: "2026-12-08T10:30:00Z"
+    };
+    const args = { title: "QA Lead", department: null, description: null, responsibilities: [], required_skills: [], preferred_skills: [],
+      minimum_experience: null, deadline: "2027-01-07T18:29:00Z", assumed: ["deadline"] };
+    mocks.apiRequest
+      .mockResolvedValueOnce({ conversation_id: "c-12", reply: "Which team or department is the QA Lead role in?", domain: "recruitment", specialist: "recruitment", mode: "rules",
+        actions: [{ ...base, awaiting: "department", args }], plans: [], tool_calls: [] })
+      .mockResolvedValueOnce({ conversation_id: "c-12", reply: "Got it. What does the role involve?", domain: "recruitment", specialist: "recruitment", mode: "rules",
+        actions: [{ ...base, awaiting: "description", args: { ...args, department: "Quality Assurance" } }], plans: [], tool_calls: [] });
+    render(<AgentChat isHr />);
+    ask("create a job for QA Lead");
+    expect((await screen.findByLabelText("Job posting draft")).textContent).toContain("ANSWER THE QUESTION ABOVE");
+    ask("Quality Assurance");
+    await screen.findByText("Got it. What does the role involve?");
+    const cards = screen.getAllByLabelText("Job posting draft");
+    expect(cards).toHaveLength(1);
+    expect(cards[0].textContent).toContain("Quality Assurance");
+    expect(mocks.apiRequest).toHaveBeenLastCalledWith("/agent/chat", { method: "POST", body: { message: "Quality Assurance", conversation_id: "c-12" } });
+  });
+
+  it("rejecting a drafted job cancels the proposal", async () => {
+    const draft = {
+      id: "act-10", tool: "create_job_draft", domain: "recruitment", status: "proposed", editable: true, summary: "Save the job posting.",
+      created_at: "2026-12-08T10:00:00Z", expires_at: "2026-12-08T10:30:00Z",
+      args: { title: "QA Lead", department: null, description: null, responsibilities: [], required_skills: [], preferred_skills: [],
+        minimum_experience: null, maximum_experience: null, deadline: null, timezone: "Asia/Kolkata", assumed: [] }
+    };
+    mocks.apiRequest
+      .mockResolvedValueOnce({ conversation_id: "c-10", reply: "Drafted.", domain: "recruitment", specialist: "recruitment", mode: "rules", actions: [draft], plans: [], tool_calls: [] })
+      .mockResolvedValueOnce({ ...draft, status: "cancelled", editable: false, args: null });
+    render(<AgentChat isHr />);
+    ask("create a job for QA Lead");
+    expect((await screen.findByLabelText("Job posting draft")).textContent).toContain("No description yet");
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(screen.queryByLabelText("Job posting draft")).toBeNull());
+    expect(mocks.apiRequest).toHaveBeenLastCalledWith("/agent/actions/act-10/cancel", { method: "POST" });
+  });
+
+  it("closes the card when the server refuses Accept, instead of offering it again", async () => {
+    // Found in review: a 422 from confirm (the action is failed on the server) left Accept on the card.
+    const draft = {
+      id: "act-11", tool: "create_job_draft", domain: "recruitment", status: "proposed", editable: true, summary: "Save the job posting.",
+      created_at: "2026-12-08T10:00:00Z", expires_at: "2026-12-08T10:30:00Z",
+      args: { title: "QA Lead", department: null, description: "Own testing.", responsibilities: [], required_skills: [], preferred_skills: [],
+        minimum_experience: null, maximum_experience: null, deadline: null, timezone: "Asia/Kolkata", assumed: [] }
+    };
+    const refused = Object.assign(new Error("The application deadline must be in the future."), { status: 422 });
+    mocks.apiRequest
+      .mockResolvedValueOnce({ conversation_id: "c-11", reply: "Drafted.", domain: "recruitment", specialist: "recruitment", mode: "rules", actions: [draft], plans: [], tool_calls: [] })
+      .mockRejectedValueOnce(refused);
+    render(<AgentChat isHr />);
+    ask("create a job for QA Lead");
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByText("FAILED")).toBeTruthy());
+    expect(screen.getByText("The application deadline must be in the future.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });
 });

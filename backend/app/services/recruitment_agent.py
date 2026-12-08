@@ -224,7 +224,9 @@ def _search_applications(db: Database, args: dict, context_job_id: str | None) -
     job_id = args.get("job_id") or context_job_id
     phrase = args.get("query", "").strip()
     resolved_from_query = False
-    if not job_id and phrase:
+    names_match = bool(phrase) and db[CANDIDATES].find_one({"name": {"$regex": re.escape(phrase), "$options": "i"}}, {"_id": 1})
+    # A candidate's name is not a job title: with a single job, resolving "Pallavi" as a job would list every applicant.
+    if not job_id and phrase and not names_match:
         job, matches = _resolve_job_candidates(db, phrase, None)
         if job is not None:
             job_id = job["_id"]
@@ -348,6 +350,24 @@ def _draft_email(db: Database, args: dict, user: dict, original_message: str) ->
         re.IGNORECASE,
     ):
         return {"error": "An explicit HR email-draft instruction is required; no email was saved or sent."}
+    return save_email_draft(db, args, user)
+
+
+def check_email_draft(db: Database, args: dict) -> dict | None:
+    """An {"error": ...} when this draft can't be saved, otherwise None."""
+    application = db[APPLICATIONS].find_one({"_id": args["application_id"]}, {"stage": 1})
+    if application is None:
+        return {"error": "Application not found."}
+    if args["email_type"] == "rejection" and application.get("stage") != "rejected":
+        return {"error": "HR must record the authorized rejected stage before drafting a rejection notification."}
+    content = f"{args['subject']} {args['body']}".casefold()
+    if any(term in content for term in ("ats score", "ranking", "hr notes", "internal score")):
+        return {"error": "Candidate emails cannot include internal scoring or HR notes."}
+    return None
+
+
+def save_email_draft(db: Database, args: dict, user: dict, source: str = "recruitment_agent") -> dict:
+    """Save an email draft for HR review. Never sends anything."""
     application = db[APPLICATIONS].find_one({"_id": args["application_id"]})
     if application is None:
         return {"error": "Application not found."}
@@ -390,7 +410,7 @@ def _draft_email(db: Database, args: dict, user: dict, original_message: str) ->
         "created_by": user["_id"],
         "created_at": datetime.now(timezone.utc),
         "updated_at": datetime.now(timezone.utc),
-        "source": "recruitment_agent",
+        "source": source,
     }
     try:
         db[EMAIL_LOGS].insert_one(draft)
@@ -411,7 +431,7 @@ def _draft_email(db: Database, args: dict, user: dict, original_message: str) ->
         "application_id": application["_id"],
         "email_log_id": draft["_id"],
         "user_id": user["_id"],
-        "source": "recruitment_agent",
+        "source": source,
         "created_at": datetime.now(timezone.utc),
     })
     return {
