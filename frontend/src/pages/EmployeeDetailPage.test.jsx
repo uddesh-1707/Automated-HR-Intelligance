@@ -83,4 +83,38 @@ describe("EmployeeDetailPage", () => {
     expect(await screen.findByText("Has an account and signs in with asha@example.com.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Invite to self-service" })).not.toBeInTheDocument();
   });
+
+  it("lets an admin create a password reset link after confirming, and shows it once", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const base = mocks.apiRequest.getMockImplementation();
+    mocks.apiRequest.mockImplementation((path, options) => {
+      if (path === "/employees/emp-1") return Promise.resolve({ ...employee, has_account: true });
+      if (path === "/employees/emp-1/password-reset" && options?.method === "POST") {
+        return Promise.resolve({ id: "r-1", email: "asha@example.com", status: "pending", created_at: "2026-12-09T07:00:00Z", expires_at: "2026-12-10T07:00:00Z",
+          reset_url: "http://localhost:5173/reset-password?token=abc", emailed: false, email_error: "Email isn't set up, so copy the link and send it to the employee yourself." });
+      }
+      if (path === "/employees/emp-1/password-reset") return Promise.resolve(null);
+      return base(path, options);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Reset password" }));
+    expect(await screen.findByLabelText("Reset link")).toHaveTextContent("/reset-password?token=abc");
+    expect(window.confirm).toHaveBeenCalled();
+    expect(mocks.apiRequest).toHaveBeenCalledWith("/employees/emp-1/password-reset", { method: "POST" });
+    expect(screen.getByText(/Link not used yet/)).toBeInTheDocument();
+  });
+
+  it("doesn't offer a password reset to recruiters", async () => {
+    mocks.role = "recruiter";
+    const base = mocks.apiRequest.getMockImplementation();
+    mocks.apiRequest.mockImplementation((path, options) => {
+      if (path === "/employees/emp-1") return Promise.resolve({ ...employee, has_account: true, compensation: null, compensation_visible: false });
+      if (path.startsWith("/documents?")) return Promise.resolve({ items: [], total: 0, page: 1, page_size: 100 });
+      return base(path, options);
+    });
+    renderPage();
+    expect(await screen.findByText("Has an account and signs in with asha@example.com.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset password" })).not.toBeInTheDocument();
+    expect(mocks.apiRequest).not.toHaveBeenCalledWith("/employees/emp-1/password-reset");
+  });
 });

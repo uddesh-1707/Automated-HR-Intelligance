@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/api";
 import { emitDataChanged } from "../services/events";
 import { changedFields, formFromJob, jobBody } from "../services/jobForm";
@@ -191,19 +192,238 @@ function DecisionCard({ action, onChange }) {
   );
 }
 
-/** Chat with the HR assistant. Used as a floating panel (employees) and as a page (HR). */
-export default function AgentChat({ isHr = false, floating = false, onClose }) {
+const IST_TIME = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
+
+/** Assistant text with **bold** shown as bold (the model sometimes writes Markdown). Plain text otherwise, never HTML. */
+/** **bold** and `code` inside one line. Built from React elements only: never HTML. */
+function Inline({ text }) {
+  const parts = String(text).split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
+  return parts.map((part, index) => {
+    if (/^\*\*[^*\n]+\*\*$/.test(part)) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (/^`[^`\n]+`$/.test(part)) return <code key={index}>{part.slice(1, -1)}</code>;
+    return part;
+  });
+}
+
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const BULLET = /^\s*[-*•]\s+(.*)$/;
+const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+const HEADING = /^\s*#{1,6}\s+(.*)$/;
+
+function cells(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
+}
+
+function startsBlock(line, next) {
+  return (TABLE_ROW.test(line) && TABLE_RULE.test(next || "")) || BULLET.test(line) || NUMBERED.test(line) || HEADING.test(line);
+}
+
+/**
+ * The assistant's reply: paragraphs, bullet and numbered lists, headings and simple markdown tables (as the AI model
+ * writes them), plus **bold** and `code`. Anything else stays plain text.
+ */
+export function AssistantText({ text }) {
+  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  const blocks = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (TABLE_ROW.test(line) && TABLE_RULE.test(lines[index + 1] || "")) {
+      const head = cells(line);
+      const rows = [];
+      index += 2;
+      while (index < lines.length && TABLE_ROW.test(lines[index])) rows.push(cells(lines[index++]));
+      blocks.push(
+        <div className="agent-table" key={blocks.length}>
+          <table>
+            <thead><tr>{head.map((cell, i) => <th key={i}><Inline text={cell} /></th>)}</tr></thead>
+            <tbody>{rows.map((row, r) => <tr key={r}>{head.map((_, i) => <td key={i}><Inline text={row[i] ?? ""} /></td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+    const listKind = BULLET.test(line) ? BULLET : NUMBERED.test(line) ? NUMBERED : null;
+    if (listKind) {
+      const items = [];
+      while (index < lines.length && listKind.test(lines[index])) items.push(lines[index++].match(listKind)[1]);
+      const List = listKind === BULLET ? "ul" : "ol";
+      blocks.push(<List className="agent-list" key={blocks.length}>{items.map((item, i) => <li key={i}><Inline text={item} /></li>)}</List>);
+      continue;
+    }
+    if (HEADING.test(line)) {
+      blocks.push(<p className="agent-heading" key={blocks.length}><strong><Inline text={line.match(HEADING)[1]} /></strong></p>);
+      index += 1;
+      continue;
+    }
+    const paragraph = [];
+    while (index < lines.length && lines[index].trim() && (paragraph.length === 0 || !startsBlock(lines[index], lines[index + 1]))) {
+      paragraph.push(lines[index++]);
+    }
+    if (paragraph.length) blocks.push(<p className="agent-paragraph" key={blocks.length}><Inline text={paragraph.join("\n")} /></p>);
+    else index += 1;
+  }
+  return blocks;
+}
+
+function storageKey(userId) {
+  return userId ? `hrms_assistant_chat:${userId}` : null;
+}
+
+function rememberChat(userId, id) {
+  const key = storageKey(userId);
+  if (!key) return;
+  try {
+    if (id) localStorage.setItem(key, id); else localStorage.removeItem(key);
+  } catch { /* storage off: the history list still works */ }
+}
+
+function rememberedChat(userId) {
+  const key = storageKey(userId);
+  try { return key ? localStorage.getItem(key) : null; } catch { return null; }
+}
+
+/** The person's past chats: open one to carry on where it stopped; rename, delete and search. */
+function ChatHistory({ items, total, query, onQuery, activeId, loading, error, busy, onOpen, onRename, onDelete, onMore }) {
+  const [editing, setEditing] = useState(null);
+  const [title, setTitle] = useState("");
+
+  function startRename(item) {
+    setEditing(item.id);
+    setTitle(item.title);
+  }
+
+  async function saveRename(event) {
+    event.preventDefault();
+    if (title.trim()) await onRename(editing, title.trim());
+    setEditing(null);
+  }
+
+  return (
+    <aside className="agent-history" aria-label="Chat history">
+      <div className="eyebrow">CHAT HISTORY</div>
+      <input type="search" aria-label="Search chats" placeholder="Search chats" maxLength="100" value={query} onChange={event => onQuery(event.target.value)} />
+      {error && <small className="agent-action-error">{error}</small>}
+      {!loading && items.length === 0 && <p className="muted">{query ? "No chats match." : "Your chats will be listed here."}</p>}
+      <ul className="agent-history-list">
+        {items.map(item => (
+          <li key={item.id} className={item.id === activeId ? "active" : ""}>
+            {editing === item.id ? (
+              <form onSubmit={saveRename} className="agent-history-rename">
+                <input aria-label="Chat name" maxLength="80" value={title} autoFocus onChange={event => setTitle(event.target.value)}
+                  onKeyDown={event => { if (event.key === "Escape") setEditing(null); }} />
+                <button className="button button-quiet" disabled={!title.trim()}>Save</button>
+              </form>
+            ) : (
+              <>
+                <button type="button" className="agent-history-open" aria-label={`Open chat ${item.title}`} aria-current={item.id === activeId ? "true" : undefined} disabled={busy} onClick={() => onOpen(item.id)}>
+                  <span className="agent-history-title">{item.title}</span>
+                  <span className="metadata">{SPECIALIST_LABELS[item.specialist] || "General"} · {IST_TIME.format(new Date(item.updated_at))}</span>
+                </button>
+                <span className="agent-history-tools">
+                  <button type="button" className="icon-button" aria-label={`Rename ${item.title}`} title="Rename" onClick={() => startRename(item)}>✎</button>
+                  <button type="button" className="icon-button" aria-label={`Delete ${item.title}`} title="Delete" onClick={() => onDelete(item)}>×</button>
+                </span>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {loading && <div className="loading-row" role="status"><span className="spinner" />Loading chats…</div>}
+      {busy && <small className="muted">Wait for the reply before opening another chat.</small>}
+      {!loading && items.length < total && <button type="button" className="button button-quiet" onClick={onMore}>Show older chats</button>}
+    </aside>
+  );
+}
+
+const HISTORY_PAGE = 30;
+
+/** Chat with the HR assistant. Used as a floating panel (employees) and as a page (HR). With ``history`` the person's
+ * past chats are listed and the chat they had open comes back after a reload. */
+export default function AgentChat({ isHr = false, floating = false, history = false, onClose }) {
+  const userId = useAuth()?.user?.id;
   const [messages, setMessages] = useState([]);
   const [conversationId, setConversationId] = useState(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [waitText, setWaitText] = useState("Thinking…");
   const [error, setError] = useState("");
+  const [chats, setChats] = useState({ items: [], total: 0, page: 1 });
+  const [query, setQuery] = useState("");
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [showHistory, setShowHistory] = useState(false);  // floating panel: the list replaces the messages
   const endRef = useRef(null);
   const slowTimer = useRef(null);
+  const historyRequest = useRef(0);
+  const chatGeneration = useRef(0);  // changes when another chat is opened or a new one started: late answers are dropped
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [messages]);
   useEffect(() => () => clearTimeout(slowTimer.current), []);
+
+  const listVisible = history && (!floating || showHistory);
+
+  async function loadHistory(q = query, page = 1) {
+    const request = ++historyRequest.current;
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const params = new URLSearchParams({ page: String(page), page_size: String(HISTORY_PAGE) });
+      if (q.trim()) params.set("q", q.trim());
+      const result = await apiRequest(`/agent/conversations?${params}`);
+      if (request !== historyRequest.current) return;  // a newer search has started
+      setChats(current => ({ items: page === 1 ? result.items : [...current.items, ...result.items], total: result.total, page }));
+    } catch (err) {
+      if (request === historyRequest.current) setHistoryError(err.message);
+    } finally {
+      if (request === historyRequest.current) setHistoryLoading(false);
+    }
+  }
+
+  // The list: on open, and again (after a short pause) while the person types a search.
+  useEffect(() => {
+    if (!listVisible) return undefined;
+    const timer = setTimeout(() => loadHistory(query), query ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [listVisible, query]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Carry on with the chat that was open before a reload or sign-out.
+  useEffect(() => {
+    if (!history || !userId) return;
+    const saved = rememberedChat(userId);
+    if (saved) openConversation(saved, { quiet: true });
+  }, [history, userId]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function openConversation(id, { quiet = false } = {}) {
+    if (sending) return;
+    const generation = ++chatGeneration.current;
+    setOpening(true);
+    setError("");
+    try {
+      const chat = await apiRequest(`/agent/conversations/${id}`);
+      const planIds = chat.messages.flatMap(message => message.plan_ids || []);
+      const plans = {};
+      // Interview plans are reloaded so their card shows what is booked now; one that can't be read is left out.
+      await Promise.all(planIds.map(planId => apiRequest(`/interviews/scheduling-plans/${planId}`)
+        .then(plan => { plans[planId] = plan; }).catch(() => {})));
+      if (generation !== chatGeneration.current) return;  // another chat was opened meanwhile
+      setMessages(chat.messages.map(message => ({
+        role: message.role, content: message.content, specialist: message.specialist, actions: message.actions || [],
+        plans: (message.plan_ids || []).map(planId => plans[planId]).filter(Boolean)
+      })));
+      setConversationId(chat.id);
+      rememberChat(userId, chat.id);
+      setShowHistory(false);
+    } catch (err) {
+      if (generation !== chatGeneration.current) return;
+      if (err.status === 404) rememberChat(userId, null);  // deleted, or older than 90 days
+      if (!quiet) setError(err.status === 404 ? "That chat no longer exists." : err.message);
+    } finally {
+      if (generation === chatGeneration.current) setOpening(false);
+    }
+  }
 
   async function send(text) {
     const message = text.trim();
@@ -215,10 +435,16 @@ export default function AgentChat({ isHr = false, floating = false, onClose }) {
     clearTimeout(slowTimer.current);
     slowTimer.current = setTimeout(() => setWaitText(current => current === "Thinking…" ? "Still working… the AI model is taking a moment." : current), 8000);
     setSending(true);
+    const generation = chatGeneration.current;
     setMessages(current => [...current, { role: "user", content: message }]);
     try {
       const result = await apiRequest("/agent/chat", { method: "POST", body: { message, conversation_id: conversationId } });
+      if (generation !== chatGeneration.current) return;  // the chat was closed (new chat, deleted) while waiting
       setConversationId(result.conversation_id);
+      if (history) {
+        rememberChat(userId, result.conversation_id);
+        moveToTop(result.conversation_id, message, result.specialist);
+      }
       // A reply that returns a proposal again (a job draft after each answer) moves its card to the newest message.
       const returned = new Set((result.actions || []).map(action => action.id));
       setMessages(current => [
@@ -227,11 +453,23 @@ export default function AgentChat({ isHr = false, floating = false, onClose }) {
         { role: "assistant", content: result.reply, actions: result.actions, plans: result.plans || [], mode: result.mode, specialist: result.specialist }
       ]);
     } catch (err) {
-      setError(err.message);
+      if (generation === chatGeneration.current) setError(err.message);
     } finally {
       clearTimeout(slowTimer.current);
       setSending(false);
     }
+  }
+
+  /** The chat just used goes to the top of the list (a new one is added) without reloading the pages already shown. */
+  function moveToTop(id, message, specialist) {
+    if (query.trim()) return;  // a search result list stays as it is
+    const now = new Date().toISOString();
+    setChats(current => {
+      const existing = current.items.find(item => item.id === id);
+      const row = existing ? { ...existing, specialist, updated_at: now }
+        : { id, title: message.slice(0, 80), specialist, created_at: now, updated_at: now };
+      return { ...current, items: [row, ...current.items.filter(item => item.id !== id)], total: current.total + (existing ? 0 : 1) };
+    });
   }
 
   function updateAction(updated) {
@@ -247,49 +485,89 @@ export default function AgentChat({ isHr = false, floating = false, onClose }) {
   }
 
   function newChat() {
+    chatGeneration.current += 1;
+    setOpening(false);
     setMessages([]);
     setConversationId(null);
     setError("");
+    setShowHistory(false);
+    rememberChat(userId, null);
+  }
+
+  async function renameChat(id, title) {
+    try {
+      const updated = await apiRequest(`/agent/conversations/${id}`, { method: "PATCH", body: { title } });
+      setChats(current => ({ ...current, items: current.items.map(item => (item.id === id ? { ...item, ...updated } : item)) }));
+    } catch (err) {
+      setHistoryError(err.message);
+    }
+  }
+
+  async function deleteChat(item) {
+    if (!window.confirm(`Delete the chat "${item.title}"? Changes you confirmed in it stay.`)) return;
+    try {
+      await apiRequest(`/agent/conversations/${item.id}`, { method: "DELETE" });
+      setChats(current => ({ ...current, items: current.items.filter(row => row.id !== item.id), total: Math.max(0, current.total - 1) }));
+      if (item.id === conversationId) newChat();
+    } catch (err) {
+      setHistoryError(err.message);
+    }
   }
 
   const prompts = isHr ? HR_PROMPTS : EMPLOYEE_PROMPTS;
-  return (
+  const list = listVisible && (
+    <ChatHistory items={chats.items} total={chats.total} query={query} onQuery={setQuery} activeId={conversationId}
+      loading={historyLoading} error={historyError} busy={sending} onOpen={id => openConversation(id)} onRename={renameChat} onDelete={deleteChat}
+      onMore={() => loadHistory(query, chats.page + 1)} />
+  );
+  const chat = (
     <section className={`panel agent-chat${floating ? " assistant-floating-panel" : ""}`} aria-label="HR assistant">
       <div className="panel-heading">
         <div><div className="eyebrow">HR ASSISTANT</div><h2>Ask about {isHr ? "leave, people, hiring and notifications" : "your leave, attendance and pay"}</h2></div>
         <div className="agent-chat-tools">
-          {messages.length > 0 && <button type="button" className="button button-quiet" onClick={newChat}>New chat</button>}
+          {floating && history && (
+            <button type="button" className="button button-quiet" aria-pressed={showHistory} onClick={() => setShowHistory(open => !open)}>
+              {showHistory ? "Back to chat" : "History"}
+            </button>
+          )}
+          {(messages.length > 0 || conversationId) && <button type="button" className="button button-quiet" onClick={newChat}>New chat</button>}
           {floating && onClose && <button type="button" className="icon-button" aria-label="Close HR assistant" onClick={onClose}>×</button>}
         </div>
       </div>
-      <div className="agent-messages" aria-live="polite">
-        {messages.length === 0 && (
-          <div className="agent-empty">
-            <p className="muted">Changes I suggest wait for you to press Confirm.</p>
-            <div className="assistant-job-choices">
-              {prompts.map(prompt => <button key={prompt} type="button" className="button button-quiet" onClick={() => send(prompt)}>{prompt}</button>)}
+      {floating && list}
+      {!(floating && showHistory) && (
+        <div className="agent-messages" aria-live="polite">
+          {opening && <div className="loading-row" role="status"><span className="spinner" />Opening the chat…</div>}
+          {!opening && messages.length === 0 && (
+            <div className="agent-empty">
+              <p className="muted">Changes I suggest wait for you to press Confirm.{history ? " Earlier chats are kept in the history for 90 days." : ""}</p>
+              <div className="assistant-job-choices">
+                {prompts.map(prompt => <button key={prompt} type="button" className="button button-quiet" onClick={() => send(prompt)}>{prompt}</button>)}
+              </div>
             </div>
-          </div>
-        )}
-        {messages.map((item, index) => (
-          <div key={index} className={`agent-message agent-message-${item.role}`}>
-            {item.role === "assistant" && item.specialist && (
-              <span className="agent-specialist">{SPECIALIST_LABELS[item.specialist] || item.specialist}</span>
-            )}
-            <div className="agent-bubble">{item.content}</div>
-            {item.actions?.map(action => <ActionCard key={action.id} action={action} onChange={updateAction} />)}
-            {item.plans?.map(plan => <PlanCard key={plan.plan_id} plan={plan} onChange={updatePlan} />)}
-          </div>
-        ))}
-        {sending && <div className="loading-row" role="status"><span className="spinner" />{waitText}</div>}
-        <div ref={endRef} />
-      </div>
+          )}
+          {messages.map((item, index) => (
+            <div key={index} className={`agent-message agent-message-${item.role}`}>
+              {item.role === "assistant" && item.specialist && (
+                <span className="agent-specialist">{SPECIALIST_LABELS[item.specialist] || item.specialist}</span>
+              )}
+              <div className="agent-bubble">{item.role === "assistant" ? <AssistantText text={item.content} /> : item.content}</div>
+              {item.actions?.map(action => <ActionCard key={action.id} action={action} onChange={updateAction} />)}
+              {item.plans?.map(plan => <PlanCard key={plan.plan_id} plan={plan} onChange={updatePlan} />)}
+            </div>
+          ))}
+          {sending && <div className="loading-row" role="status"><span className="spinner" />{waitText}</div>}
+          <div ref={endRef} />
+        </div>
+      )}
       {error && <p className="alert alert-error">{error}</p>}
-      <form className="agent-input" onSubmit={event => { event.preventDefault(); send(input); }}>
+      {!(floating && showHistory) && <form className="agent-input" onSubmit={event => { event.preventDefault(); send(input); }}>
         <input aria-label="Message the HR assistant" maxLength="1000" value={input} onChange={event => setInput(event.target.value)}
           placeholder={isHr ? "e.g. Pending leave requests" : "e.g. How many leaves do I have?"} />
-        <button className="button button-primary" disabled={sending || !input.trim()}>Send</button>
-      </form>
+        <button className="button button-primary" disabled={sending || opening || !input.trim()}>Send</button>
+      </form>}
     </section>
   );
+  if (!history || floating) return chat;
+  return <div className="agent-workspace">{list}{chat}</div>;
 }

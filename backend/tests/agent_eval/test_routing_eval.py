@@ -88,7 +88,9 @@ def company(client, admin_headers):
         "manager": db[USERS].find_one({"email": "mira@example.com"}),
         "recruiter": db[USERS].find_one({"email": "recruiter@example.com"}),
         "admin": db[USERS].find_one({"email": "admin@example.com"}),
+        "hr_manager": {"_id": "hr-manager-id", "email": "hrm@example.com", "role": "hr_manager"},
     }
+    db[USERS].insert_one(dict(users["hr_manager"]))
     assert db[APPLICATIONS].count_documents({}) == 3
     return db, users, {"app": pallavi, "leave": str(uuid.uuid4())}
 

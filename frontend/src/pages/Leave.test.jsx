@@ -64,15 +64,59 @@ describe("Leave pages", () => {
     expect(mocks.toast.success).toHaveBeenCalledWith("Ravi Kumar's CL approved.");
   });
 
-  it("shows recruiters who decides instead of approve buttons", async () => {
-    const waiting = { ...request, can_decide: false, can_cancel: true };
-    mocks.apiRequest.mockImplementation(path => {
+  it("shows who a request waits for, and an HR override needs a reason", async () => {
+    const waiting = {
+      ...request, can_decide: true, decide_as: "override", waiting_for: "Meera Iyer (reporting manager)",
+      approval: [{ kind: "manager", label: "Reporting manager", approver_name: "Meera Iyer", status: "pending", override: false }]
+    };
+    mocks.apiRequest.mockImplementation((path, options) => {
       if (path.startsWith("/leave/requests?")) return Promise.resolve({ items: [waiting], total: 1, page: 1, page_size: 25, counts: { pending: 1, approved: 0, rejected: 0, cancelled: 0 } });
+      if (options?.method === "POST") return Promise.resolve({ ...waiting, status: "approved", overridden: true });
       return Promise.reject(new Error(`Unexpected ${path}`));
     });
     render(<MemoryRouter initialEntries={["/leave"]}><LeavePage /></MemoryRouter>);
-    expect(await screen.findByText("Waiting for the manager or an administrator")).toBeInTheDocument();
+    expect(await screen.findByText("Waiting for Meera Iyer (reporting manager)")).toBeInTheDocument();
+    expect(screen.getByText(/Deciding now is an HR override/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Override: approve" }));
+    expect(mocks.toast.error).toHaveBeenCalledWith("Give a reason for overriding: it is waiting for Meera Iyer (reporting manager).");
+    expect(mocks.apiRequest).not.toHaveBeenCalledWith("/leave/requests/r-1/decision", expect.anything());
+
+    fireEvent.change(screen.getByLabelText("Note for Ravi Kumar"), { target: { value: "Manager on medical leave" } });
+    fireEvent.click(screen.getByRole("button", { name: "Override: approve" }));
+    await waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledWith("/leave/requests/r-1/decision", {
+      method: "POST", body: { decision: "approve", note: "Manager on medical leave" }
+    }));
+    expect(mocks.toast.success).toHaveBeenCalledWith("Ravi Kumar's CL approved (recorded as an HR override).");
+  });
+
+  it("lets a colleague decide on a manager's behalf and hand over approvals", async () => {
+    const delegated = { ...request, can_decide: true, decide_as: "delegate", on_behalf_of: "Vikram Shah", waiting_for: "Vikram Shah (reporting manager)" };
+    mocks.apiRequest.mockImplementation((path, options) => {
+      if (path === "/me/leave/types") return Promise.resolve([casual]);
+      if (path.startsWith("/me/leave/balances")) return Promise.resolve([balance]);
+      if (path.startsWith("/me/leave/requests")) return Promise.resolve({ items: [], total: 0, page: 1, page_size: 100, counts: {} });
+      if (path === "/me/profile") return Promise.resolve({ id: "e-9", direct_report_count: 2 });
+      if (path.startsWith("/me/leave/team-requests?")) return Promise.resolve({ items: [delegated], total: 1, page: 1, page_size: 100, counts: {} });
+      if (path === "/me/leave/delegates") return Promise.resolve([{ id: "e-5", name: "Meera Iyer" }]);
+      if (path === "/me/leave/delegations" && options?.method === "POST") return Promise.resolve({});
+      if (path === "/me/leave/delegations") return Promise.resolve([]);
+      return Promise.reject(new Error(`Unexpected ${path}`));
+    });
+    render(<MemoryRouter><MyLeavePage /></MemoryRouter>);
+    expect(await screen.findByText("On behalf of Vikram Shah")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+
+    const form = screen.getByRole("form", { name: "Hand over my approvals" });
+    await waitFor(() => expect(screen.getByRole("option", { name: "Meera Iyer" })).toBeInTheDocument());
+    fireEvent.change(form.querySelector("select"), { target: { value: "e-5" } });
+    const [from, to] = form.querySelectorAll('input[type="date"]');
+    fireEvent.change(from, { target: { value: "2026-12-10" } });
+    fireEvent.change(to, { target: { value: "2026-12-20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Hand over" }));
+    await waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledWith("/me/leave/delegations", {
+      method: "POST", body: { delegate_employee_id: "e-5", start_date: "2026-12-10", end_date: "2026-12-20", note: null }
+    }));
   });
 });

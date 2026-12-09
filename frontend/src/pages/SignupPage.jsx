@@ -14,7 +14,7 @@ const ACCOUNT_TYPES = {
   hr: {
     label: "I'm on the HR team",
     intro: "HR accounts are invite-only. Open the invitation link an administrator sent you, or paste its code below.",
-    note: "New HR accounts have recruiter access. Administrator access is restricted."
+    note: "Your access (recruiter or HR manager) comes from the invitation. Administrator access is restricted."
   }
 };
 

@@ -24,7 +24,7 @@ from app.services import employees as employee_service
 from app.services import leave as leave_service
 from app.services import notifications as notification_service
 from app.services import payroll as payroll_service
-from app.services.agent.base import EMPLOYEE, EVERYONE, HR, HR_ROLES, LEAVE_DECIDERS, Domain, Tool  # noqa: F401 (re-exported)
+from app.services.agent.base import EMPLOYEE, EVERYONE, HR, HR_ROLES, LEAVE_DECIDERS, LEAVE_HR, Domain, Tool  # noqa: F401 (re-exported)
 from app.services.agent.recruitment_tools import RECRUITMENT_TOOLS
 
 
@@ -88,6 +88,8 @@ def _request_brief(item) -> dict:
         "id": item.id, "employee": item.employee.full_name, "type": item.leave_type.code, "type_name": item.leave_type.name,
         "start_date": item.start_date, "end_date": item.end_date, "half_day": item.half_day, "days": item.days,
         "status": item.status, "reason": item.reason, "can_cancel": item.can_cancel,
+        # Who must act now, and whether the person asking can: so replies never send someone to a button they don't have.
+        "waiting_for": item.waiting_for, "you_can_decide": item.can_decide,
     }
 
 
@@ -185,16 +187,23 @@ def summarize_decide(db: Database, user: dict, args: DecideArgs) -> str:
     LeaveDecision(decision=args.decision, note=args.note)  # a rejection needs a reason: say so before proposing
     info = _request_preview(db, args.request_id)
     request = info["request"]
-    is_hr = user.get("role") in HR_ROLES
-    is_manager = (user.get("role") == "employee" and user.get("employee_id")
-                  and request["employee_id"] != user["employee_id"] and info["employee"].get("manager_id") == user["employee_id"])
-    if not (is_hr or is_manager):
-        raise HTTPException(status_code=404, detail="That request isn't waiting for your decision.")
-    if request["status"] != "pending":
+    view = leave_service.request_view(db, args.request_id, user)  # the same rules the decision itself applies
+    overturn = request["status"] == "rejected" and args.decision == "approve" and view.can_override
+    if request["status"] != "pending" and not overturn:
         raise HTTPException(status_code=409, detail=f"That request is already {request['status']}.")
+    if not (view.can_decide or overturn):
+        raise HTTPException(status_code=403, detail=f"That request is waiting for {view.waiting_for}, not for you." if view.waiting_for
+                            else "That request isn't waiting for your decision.")
+    if (overturn or view.decide_as == "override") and len((args.note or "").strip()) < 3:
+        raise HTTPException(status_code=422, detail=f"It is waiting for {view.waiting_for}. Deciding instead of them is an HR "
+                                                    "override: give a reason (\"approve <ref> because …\")." if not overturn
+                            else "Overturning a rejection needs a reason (\"approve <ref> because …\").")
     verb = "Approve" if args.decision == "approve" else "Reject"
+    how = {"delegate": f" on behalf of {view.on_behalf_of}", "override": " as an HR override"}.get(view.decide_as or "", "")
+    if overturn:
+        how = " (overturning the rejection)"
     return (f"{verb} {info['employee'].get('full_name', 'this employee')}'s {info['type_name']} on {info['when']} "
-            f"({request['days']:g} day(s)).") + (f" Note: {args.note}" if args.note else "")
+            f"({request['days']:g} day(s)){how}.") + (f" Note: {args.note}" if args.note else "")
 
 
 # --- Attendance ----------------------------------------------------------------------------------
@@ -285,14 +294,17 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [*RECRUITMENT_TOOLS,
     Tool("my_leave_balances", "leave", "The signed-in employee's leave balances for a year.", EMPLOYEE, "read", YearArgs, my_leave_balances),
     Tool("my_leave_requests", "leave", "The signed-in employee's own leave requests for a year.", EMPLOYEE, "read", YearArgs, my_leave_requests),
     Tool("team_pending_leave", "leave", "Pending leave requests from the signed-in manager's direct reports.", EMPLOYEE, "read", NoArgs, team_pending_leave),
-    Tool("hr_pending_leave", "leave", "All pending leave requests (HR queue).", HR, "read", NoArgs, hr_pending_leave),
-    Tool("on_leave_today", "leave", "Employees on approved leave today.", HR, "read", NoArgs, on_leave_today),
+    Tool("hr_pending_leave", "leave", "All pending leave requests across the company, each with who it waits for "
+         "(HR managers and administrators).", LEAVE_HR, "read", NoArgs, hr_pending_leave),
+    Tool("on_leave_today", "leave", "Employees on approved leave today.", LEAVE_HR, "read", NoArgs, on_leave_today),
     Tool("apply_leave", "leave", "Propose a leave application for the signed-in employee. The person must confirm it.", EMPLOYEE, "write",
          ApplyLeaveArgs, apply_leave, summarize_apply_leave),
     Tool("cancel_my_leave", "leave", "Propose cancelling one of the signed-in employee's own leave requests. Needs confirmation.", EMPLOYEE, "write",
          RequestIdArgs, cancel_my_leave, summarize_cancel),
-    Tool("decide_leave", "leave", "Propose approving or rejecting a pending leave request (managers: direct reports; administrators: anyone but themselves). "
-         "Rejections need a note. Needs confirmation.", LEAVE_DECIDERS, "write", DecideArgs, decide_leave, summarize_decide),
+    Tool("decide_leave", "leave", "Propose approving or rejecting a leave request at the level it waits for: the reporting "
+         "manager (or their delegate), then any later level; HR managers and administrators decide at the HR level and may "
+         "override any level or overturn a rejection, with a reason. Rejections need a note. Needs confirmation.",
+         LEAVE_DECIDERS, "write", DecideArgs, decide_leave, summarize_decide),
     Tool("my_attendance_today", "attendance", "Today's attendance for the signed-in employee.", EMPLOYEE, "read", NoArgs, my_attendance_today),
     Tool("my_attendance_month", "attendance", "Monthly attendance summary (present, absent, late, LOP) for the signed-in employee.",
          EMPLOYEE, "read", MonthArgs, my_attendance_month),

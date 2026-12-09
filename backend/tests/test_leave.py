@@ -313,23 +313,24 @@ def _recruiter_auth(client):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_only_administrators_decide_leave_from_the_hr_side(client, admin_headers, asha):
-    """Leave changes pay, so recruiters see requests but can't decide them or cancel approved leave."""
+def test_recruiters_have_no_access_to_leave(client, admin_headers, asha):
+    """Least privilege: leave is people data, not recruitment data. Recruiters are refused on every leave endpoint."""
     recruiter = _recruiter_auth(client)
     request = _apply(client, asha[1], _types(client, asha[1])["CL"]["id"], "2026-12-07").json()
-    listed = {i["id"]: i for i in client.get(f"{HR}/requests", headers=recruiter).json()["items"]}
-    assert listed[request["id"]]["can_decide"] is False and listed[request["id"]]["can_cancel"] is True  # pending: may withdraw
-    assert {i["id"]: i for i in client.get(f"{HR}/requests", headers=admin_headers).json()["items"]}[request["id"]]["can_decide"] is True
-
-    refused = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=recruiter)
-    assert refused.status_code == 403 and "administrator" in refused.json()["detail"]
+    for method, path, body in (
+        ("get", f"{HR}/requests", None), ("get", f"{HR}/types", None), ("get", f"{HR}/settings", None),
+        ("get", f"{HR}/delegations", None), ("get", f"{HR}/employees/{asha[0]['id']}/balances", None),
+        ("post", f"{HR}/requests/{request['id']}/decision", {"decision": "approve"}),
+        ("post", f"{HR}/requests/{request['id']}/cancel", {"reason": "Mistake"}),
+    ):
+        response = getattr(client, method)(path, headers=recruiter, **({"json": body} if body else {}))
+        assert response.status_code == 403, (path, response.status_code)
+        assert "HR managers and administrators" in response.json()["detail"]
+    # Asha has no manager, so her request goes straight to HR: the administrator decides it as HR, not as an override.
+    listed = {i["id"]: i for i in client.get(f"{HR}/requests", headers=admin_headers).json()["items"]}
+    assert listed[request["id"]]["can_decide"] is True and listed[request["id"]]["decide_as"] == "hr"
     approved = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=admin_headers)
-    assert approved.status_code == 200 and approved.json()["can_decide"] is False
-
-    listed = {i["id"]: i for i in client.get(f"{HR}/requests", headers=recruiter).json()["items"]}
-    assert listed[request["id"]]["can_cancel"] is False
-    cancel = client.post(f"{HR}/requests/{request['id']}/cancel", json={"reason": "Mistake"}, headers=recruiter)
-    assert cancel.status_code == 403 and "administrator" in cancel.json()["detail"]
+    assert approved.status_code == 200 and approved.json()["status"] == "approved" and approved.json()["overridden"] is False
     assert client.post(f"{HR}/requests/{request['id']}/cancel", json={"reason": "Mistake"}, headers=admin_headers).status_code == 200
 
 

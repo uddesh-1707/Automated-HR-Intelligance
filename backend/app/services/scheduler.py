@@ -204,7 +204,21 @@ JOBS = (
     Job("document_expiry_reminders", timedelta(hours=6), send_document_expiry_reminders),
     Job("expire_meetings", timedelta(minutes=5), expire_meetings),
     Job("agent_actions_sweep", timedelta(minutes=5), lambda db: _sweep_agent_actions(db)),
+    Job("rescreen_applications", timedelta(minutes=5), lambda db: _rescreen_applications(db)),
+    Job("leave_escalations", timedelta(minutes=30), lambda db: _escalate_leave(db)),
 )
+
+
+def _escalate_leave(db: Database) -> int:
+    from app.services import leave  # imported late: leave imports attendance and employees
+
+    return leave.escalate_overdue(db)
+
+
+def _rescreen_applications(db: Database) -> int:
+    from app.services import screening  # imported late: it loads the resume parser and the AI clients
+
+    return screening.rescreen_stale(db)
 
 
 def _sweep_agent_actions(db: Database) -> dict[str, int]:

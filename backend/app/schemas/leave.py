@@ -7,6 +7,21 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 LeaveStatus = Literal["pending", "approved", "rejected", "cancelled"]
 HalfDay = Literal["first_half", "second_half"]
+ApprovalLevel = Literal["manager", "skip_manager", "hr"]
+LEVEL_ORDER = ("manager", "skip_manager", "hr")
+
+
+def _chain(value: list[str] | None) -> list[str] | None:
+    """Levels act in organisational order (reporting manager, skip-level manager, HR), each at most once."""
+    if value is None:
+        return None
+    if not value:
+        raise ValueError("Choose at least one approval level.")
+    if len(set(value)) != len(value):
+        raise ValueError("Each approval level can appear only once.")
+    if list(value) != sorted(value, key=LEVEL_ORDER.index):
+        raise ValueError("Approval levels go in order: reporting manager, then skip-level manager, then HR.")
+    return value
 
 
 def _half_steps(value: float | None) -> float | None:
@@ -23,6 +38,12 @@ class LeaveTypeCreate(BaseModel):
     allow_half_day: bool = True
     counts_all_days: bool = False  # True: weekly offs and holidays inside the range are counted (e.g. maternity)
     active: bool = True
+    approval_chain: list[ApprovalLevel] = Field(default_factory=lambda: ["manager"], max_length=3)
+
+    @field_validator("approval_chain")
+    @classmethod
+    def chain_order(cls, value: list[str]) -> list[str]:
+        return _chain(value)
 
     @field_validator("code")
     @classmethod
@@ -53,11 +74,17 @@ class LeaveTypeUpdate(BaseModel):
     allow_half_day: bool | None = None
     counts_all_days: bool | None = None
     active: bool | None = None
+    approval_chain: list[ApprovalLevel] | None = Field(default=None, max_length=3)
 
     @field_validator("annual_quota")
     @classmethod
     def quota_steps(cls, value: float | None) -> float | None:
         return _half_steps(value)
+
+    @field_validator("approval_chain")
+    @classmethod
+    def chain_order(cls, value: list[str] | None) -> list[str] | None:
+        return _chain(value)
 
 
 class LeaveTypeRead(BaseModel):
@@ -69,6 +96,7 @@ class LeaveTypeRead(BaseModel):
     allow_half_day: bool
     counts_all_days: bool
     active: bool
+    approval_chain: list[ApprovalLevel] = ["manager"]
 
 
 class LeaveBalance(BaseModel):
@@ -136,6 +164,21 @@ class LeaveEmployeeRef(BaseModel):
     manager_id: str | None = None
 
 
+class LeaveApprovalStep(BaseModel):
+    kind: ApprovalLevel
+    label: str
+    fallback: bool = False  # HR added because no level in the chain could act
+    approver_name: str | None = None
+    status: Literal["waiting", "pending", "approved", "rejected", "skipped", "escalated"]
+    skip_reason: str | None = None  # readable
+    decided_by: str | None = None  # email
+    decided_at: datetime | None = None
+    note: str | None = None
+    on_behalf_of: str | None = None  # the approver a delegate acted for
+    override: bool = False  # decided by an HR manager or administrator outside the normal order
+    due_at: datetime | None = None  # the pending level moves on after this
+
+
 class LeaveRequestRead(BaseModel):
     id: str
     employee: LeaveEmployeeRef
@@ -155,6 +198,12 @@ class LeaveRequestRead(BaseModel):
     cancel_reason: str | None = None
     can_cancel: bool = False  # for the person viewing it
     can_decide: bool = False  # for the person viewing it: approve or reject
+    decide_as: Literal["approver", "delegate", "hr", "override"] | None = None
+    on_behalf_of: str | None = None  # name of the approver the viewer would act for (delegation)
+    can_override: bool = False  # HR manager / administrator may overturn this rejection
+    approval: list[LeaveApprovalStep] = []
+    waiting_for: str | None = None  # who must act now (pending only)
+    overridden: bool = False
 
 
 class LeaveRequestPage(BaseModel):
@@ -168,3 +217,31 @@ class LeaveRequestPage(BaseModel):
 class WorkingDaysQuote(BaseModel):
     days: float
     skipped: list[str]  # human-readable notes about weekly offs and holidays that were not counted
+
+
+class LeaveSettings(BaseModel):
+    escalation_days: int = Field(ge=0, le=30)  # 0 = never move on automatically
+
+
+class LeaveDelegationCreate(BaseModel):
+    delegate_employee_id: str
+    start_date: date
+    end_date: date
+    note: str | None = Field(default=None, max_length=300)
+    delegator_employee_id: str | None = None  # HR only: whose approvals are handed over (self-service: always yourself)
+
+
+class LeaveDelegationPerson(BaseModel):
+    id: str
+    name: str
+
+
+class LeaveDelegationRead(BaseModel):
+    id: str
+    delegator: LeaveDelegationPerson
+    delegate: LeaveDelegationPerson
+    start_date: str
+    end_date: str
+    note: str | None = None
+    status: Literal["scheduled", "active", "ended", "revoked"]
+    created_at: datetime

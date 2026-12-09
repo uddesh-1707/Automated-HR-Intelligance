@@ -1,14 +1,17 @@
 import { useToast } from "./Toast";
 
-// The one-time signup link from a new invitation (HR or employee). It is emailed when email is set up, and always
-// shown here once so it can be copied and sent another way.
-export default function InviteLinkCard({ invite }) {
+// A one-time link: a signup invitation (HR or employee) or a password reset. It is emailed when email is set up, and
+// always shown here once so it can be copied and sent another way.
+export default function InviteLinkCard({ invite, kind = "invite" }) {
   const toast = useToast();
+  const reset = kind === "reset";
+  const url = reset ? invite.reset_url : invite.signup_url;
+  const name = reset ? "Reset link" : "Invitation link";
 
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(invite.signup_url);
-      toast.success("Invitation link copied.");
+      await navigator.clipboard.writeText(url);
+      toast.success(`${name} copied.`);
     } catch {
       toast.error("Couldn't copy automatically. Select the link and copy it.");
     }
@@ -22,7 +25,7 @@ export default function InviteLinkCard({ invite }) {
           : <>Send this link to <b>{invite.email}</b>. It is shown only once.</>}
       </p>
       {!invite.emailed && invite.email_error && <p className="muted">{invite.email_error}</p>}
-      <code aria-label="Invitation link">{invite.signup_url}</code>
+      <code aria-label={name}>{url}</code>
       <button type="button" className="button button-small" onClick={copyLink}>Copy link</button>
     </div>
   );

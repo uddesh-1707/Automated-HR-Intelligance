@@ -7,12 +7,17 @@ Rules:
   over-book. Types without a quota (leave without pay) have no limit.
 - Days are counted with the attendance rules (weekly offs and holidays are skipped unless the type counts all days),
   using the shared ``attendance.leave_portions`` so attendance and leave never disagree.
-- Approvers: an administrator for anyone, or the employee's direct manager through self-service. Nobody
-  decides on their own request; recruiters see requests but can't decide or cancel approved leave (it changes pay).
-  Rejections need a note. Employees may cancel pending leave, or approved leave that has not started; HR may cancel any.
+- Approval follows the leave type's chain (``services/leave_approvals.py``): the reporting manager by default, then
+  optionally the skip-level manager and HR. Levels nobody can act on are skipped with a reason; when none is left HR
+  (HR managers and administrators) decides. Levels left waiting past the escalation time move on; approvers can
+  delegate. HR managers and administrators can override any level, or overturn a rejection, with a reason (audited
+  as ``leave_overridden``). Nobody decides on their own request. Recruiters have no access to leave.
+  Rejections need a note. Employees may cancel pending leave, or approved leave that has not started; HR managers and
+  administrators may cancel any (approved leave needs a reason).
 - Approved leave appears in attendance as on_leave / half_day_leave. Paid leave is not loss of pay; unpaid leave is.
 """
 
+import copy
 import logging
 import math
 import re
@@ -23,6 +28,8 @@ from pymongo.database import Database
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from app.models import AUDIT_LOGS, DEPARTMENTS, EMPLOYEES, LEAVE_ADJUSTMENTS, LEAVE_REQUESTS, LEAVE_TYPES, USERS, new_id
+from app.security import can_manage_leave
+from app.services import leave_approvals as chain
 from app.services import notifications
 
 logger = logging.getLogger(__name__)
@@ -31,6 +38,7 @@ from app.schemas.leave import (
     LeaveApply,
     LeaveBalance,
     LeaveCancel,
+    LeaveDelegationCreate,
     LeaveDecision,
     LeaveEmployeeRef,
     LeaveRequestPage,
@@ -43,7 +51,6 @@ from app.schemas.leave import (
 from app.services.attendance import ensure_month_open, get_settings, holiday_map, leave_portions, today_ist
 from app.services.employees import CURRENT_STATUSES, own_employee_record
 
-HR_ROLES = ("admin", "recruiter")
 OPEN_STATUSES = ("pending", "approved")
 BACKDATE_LIMIT_DAYS = 30
 WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -67,10 +74,6 @@ def _audit(db: Database, event: str, user: dict, **extra) -> None:
     db[AUDIT_LOGS].insert_one({"event": event, "user_id": user["_id"], "created_at": _now(), **extra})
 
 
-def _is_hr(user: dict) -> bool:
-    return user.get("role") in HR_ROLES
-
-
 # --- Leave types ----------------------------------------------------------------------------------
 
 def ensure_default_types(db: Database) -> None:
@@ -88,7 +91,7 @@ def _type_read(item: dict) -> LeaveTypeRead:
     return LeaveTypeRead(
         id=item["_id"], code=item["code"], name=item["name"], annual_quota=item.get("annual_quota"), paid=item["paid"],
         allow_half_day=item.get("allow_half_day", True), counts_all_days=item.get("counts_all_days", False),
-        active=item.get("active", True),
+        active=item.get("active", True), approval_chain=chain.chain_for(item),
     )
 
 
@@ -120,7 +123,7 @@ def create_type(db: Database, data: LeaveTypeCreate, user: dict) -> LeaveTypeRea
 def update_type(db: Database, type_id: str, data: LeaveTypeUpdate, user: dict) -> LeaveTypeRead:
     existing = _type_or_404(db, type_id)
     changes = data.model_dump(exclude_unset=True)
-    for required in ("name", "paid", "allow_half_day", "counts_all_days", "active"):
+    for required in ("name", "paid", "allow_half_day", "counts_all_days", "active", "approval_chain"):
         if required in changes and changes[required] is None:
             raise HTTPException(status_code=422, detail=f"{required.replace('_', ' ').capitalize()} cannot be empty.")
     if changes:
@@ -227,43 +230,60 @@ def _is_own_request(request: dict, viewer: dict, employee: dict | None) -> bool:
     return bool(email) and email == (viewer.get("email") or "").strip().lower()
 
 
-def _can_decide(request: dict, viewer: dict, employee: dict | None) -> bool:
-    """Leave changes pay (LOP), so only administrators decide from the HR side; managers decide for their direct
-    reports through self-service. Nobody decides on their own request."""
-    if request["status"] != "pending" or _is_own_request(request, viewer, employee):
-        return False
-    if viewer.get("role") == "admin":
-        return True
-    if viewer.get("role") != "employee" or not viewer.get("employee_id"):
-        return False
-    return bool(employee and employee.get("manager_id") == viewer["employee_id"])
-
-
 def _can_cancel(request: dict, viewer: dict, today: str) -> bool:
     if request["status"] not in OPEN_STATUSES:
         return False
-    if viewer.get("role") == "admin":
+    if can_manage_leave(viewer):
         return True
-    if _is_hr(viewer):
-        # Recruiters can withdraw a pending request, but cancelling approved leave changes pay: administrators only.
-        return request["status"] == "pending"
-    if viewer.get("employee_id") != request["employee_id"]:
+    if viewer.get("role") != "employee" or viewer.get("employee_id") != request["employee_id"]:
         return False
     return request["status"] == "pending" or request["start_date"] > today
 
 
+def _viewer_delegators(db: Database, viewer: dict, today: str) -> list[str]:
+    own = viewer.get("employee_id") if viewer.get("role") == "employee" else None
+    return chain.active_delegators(db, own, today)
+
+
+def _ensure_chain(db: Database, request: dict) -> dict:
+    """Requests applied for before approval chains existed get one the first time they are seen pending."""
+    if request.get("status") != "pending" or request.get("approval_steps"):
+        return request
+    employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]}, {"manager_id": 1})
+    if employee is None:
+        return request
+    leave_type = db[LEAVE_TYPES].find_one({"_id": request["leave_type_id"]}) or {}
+    fields = chain.new_chain(db, employee, leave_type, _now())
+    db[LEAVE_REQUESTS].update_one({"_id": request["_id"], "status": "pending", "approval_steps": {"$exists": False}}, {"$set": fields})
+    return db[LEAVE_REQUESTS].find_one({"_id": request["_id"]}) or request
+
+
+def _ensure_chains(db: Database, query: dict) -> None:
+    for request in db[LEAVE_REQUESTS].find({**query, "status": "pending", "approval_steps": {"$exists": False}}).limit(500):
+        _ensure_chain(db, request)
+
+
 def _serialize(db: Database, requests: list[dict], viewer: dict) -> list[LeaveRequestRead]:
-    employee_ids = list({r["employee_id"] for r in requests})
+    requests = [_ensure_chain(db, r) for r in requests]
+    steps = [step for r in requests for step in r.get("approval_steps") or []]
+    approver_ids = {step[key] for step in steps for key in ("approver_employee_id", "on_behalf_of") if step.get(key)}
+    employee_ids = list({r["employee_id"] for r in requests} | approver_ids)
     employees = {e["_id"]: e for e in db[EMPLOYEES].find({"_id": {"$in": employee_ids}})}
+    names = {key: value.get("full_name", "Unknown employee") for key, value in employees.items()}
     department_ids = list({e["department_id"] for e in employees.values() if e.get("department_id")})
     departments = {d["_id"]: d["name"] for d in db[DEPARTMENTS].find({"_id": {"$in": department_ids}}, {"name": 1})}
     types = {t["_id"]: t for t in db[LEAVE_TYPES].find({"_id": {"$in": list({r["leave_type_id"] for r in requests})}})}
-    user_ids = list({r[key] for r in requests for key in ("decided_by", "cancelled_by") if r.get(key)})
+    user_ids = list({r[key] for r in requests for key in ("decided_by", "cancelled_by") if r.get(key)}
+                    | {step["decided_by"] for step in steps if step.get("decided_by")})
     emails = {u["_id"]: u["email"] for u in db[USERS].find({"_id": {"$in": user_ids}}, {"email": 1})}
     today = today_ist().isoformat()
+    delegators = _viewer_delegators(db, viewer, today)
     items = []
     for request in requests:
         employee = employees.get(request["employee_id"], {})
+        own = _is_own_request(request, viewer, employees.get(request["employee_id"]))
+        how, behalf = chain.authority(request, viewer, own, delegators)
+        approval, waiting = chain.describe(request, names, emails)
         items.append(LeaveRequestRead(
             id=request["_id"],
             employee=LeaveEmployeeRef(
@@ -279,9 +299,16 @@ def _serialize(db: Database, requests: list[dict], viewer: dict) -> list[LeaveRe
             cancelled_by=emails.get(request.get("cancelled_by")), cancelled_at=request.get("cancelled_at"),
             cancel_reason=request.get("cancel_reason"),
             can_cancel=_can_cancel(request, viewer, today),
-            can_decide=_can_decide(request, viewer, employees.get(request["employee_id"])),
+            can_decide=how is not None, decide_as=how, on_behalf_of=names.get(behalf) if behalf else None,
+            can_override=request["status"] == "rejected" and not own and can_manage_leave(viewer),
+            approval=approval, waiting_for=waiting, overridden=bool(request.get("overridden")),
         ))
     return items
+
+
+def request_view(db: Database, request_id: str, viewer: dict) -> LeaveRequestRead:
+    """One request as the viewer sees it (who it waits for, whether they can decide). Used by the assistant."""
+    return _serialize(db, [_request_or_404(db, request_id)], viewer)[0]
 
 
 def _request_or_404(db: Database, request_id: str) -> dict:
@@ -363,6 +390,7 @@ def apply(db: Database, user: dict, data: LeaveApply) -> LeaveRequestRead:
         # Snapshot of how the days were counted, used by attendance and payroll (see attendance.approved_leave_map).
         "paid": leave_type["paid"], "covered": [{"date": day, "portion": portion} for day, portion in sorted(portions.items())],
         "status": "pending", "applied_by": user["_id"], "applied_at": _now(), "updated_at": _now(),
+        **chain.new_chain(db, employee, leave_type, _now()),
     }
     db[LEAVE_REQUESTS].insert_one(request)
     # The checks above and the insert are separate steps. Re-check now that this request is stored, so two
@@ -389,12 +417,6 @@ def _describe(request: dict, leave_type: dict | None = None) -> str:
     return f"{name}, {dates} ({request['days']:g} day{'s' if request['days'] != 1 else ''})"
 
 
-def _approvers(db: Database, employee: dict) -> list[str]:
-    """The manager's account if they have one, otherwise the administrators (the HR users who can decide)."""
-    manager_user = notifications.user_id_for_employee(db, employee.get("manager_id"))
-    return [manager_user] if manager_user else notifications.hr_user_ids(db, roles=("admin",))
-
-
 def _notify_applied(db: Database, employee: dict, leave_type: dict, request: dict) -> None:
     try:
         _send_applied(db, employee, leave_type, request)
@@ -404,7 +426,7 @@ def _notify_applied(db: Database, employee: dict, leave_type: dict, request: dic
 
 def _send_applied(db: Database, employee: dict, leave_type: dict, request: dict) -> None:
     notifications.notify(
-        db, _approvers(db, employee), "leave_requested",
+        db, chain.approver_user_ids(db, request, employee.get("user_id"), today_ist().isoformat()), "leave_requested",
         f"{employee.get('full_name', 'An employee')} applied for leave",
         _describe(request, leave_type) + (f". Reason: {request['reason']}" if request.get("reason") else ""),
         "/leave",
@@ -427,49 +449,200 @@ def _send_to_employee(db: Database, request: dict, actor: dict, type: str, title
 
 # --- Deciding and cancelling ----------------------------------------------------------------------
 
+def _notify_level(db: Database, request: dict, employee: dict | None, title_suffix: str = "applied for leave") -> None:
+    """Tell whoever the request now waits for (approver and their delegate, or HR). Never raises."""
+    try:
+        leave_type = db[LEAVE_TYPES].find_one({"_id": request["leave_type_id"]}, {"name": 1})
+        notifications.notify(
+            db, chain.approver_user_ids(db, request, (employee or {}).get("user_id"), today_ist().isoformat()), "leave_requested",
+            f"{(employee or {}).get('full_name', 'An employee')} {title_suffix}",
+            _describe(request, leave_type) + (f". Reason: {request['reason']}" if request.get("reason") else ""), "/leave",
+        )
+    except Exception:  # noqa: BLE001 - the leave change is already saved; never fail it over a notification
+        logger.exception("Could not notify the next approver about leave request %s", request.get("_id"))
+
+
+def _after_change(action, request_id: str) -> None:
+    """Run notifications for a leave change that is already saved. Never raises."""
+    try:
+        action()
+    except Exception:  # noqa: BLE001 - the leave change is already saved; never fail it over a notification
+        logger.exception("Could not send leave notifications for request %s", request_id)
+
+
+def _check_approvable(db: Database, request: dict, employee: dict) -> None:
+    """What must hold when leave becomes approved (it changes attendance and pay)."""
+    if employee.get("status") not in CURRENT_STATUSES:
+        raise HTTPException(status_code=409, detail="This person has left the company, so the leave can't be approved.")
+    leave_type = _type_or_404(db, request["leave_type_id"])
+    ensure_month_open(db, _months(request["start_date"], request["end_date"]))
+    balance = _balances(db, employee, request["year"], [leave_type])[0]
+    held = request["days"] if request["status"] not in OPEN_STATUSES else 0  # a rejected request holds no days
+    if balance.available is not None and balance.available - held < 0:  # open requests (this one included) are deducted
+        raise HTTPException(status_code=422, detail=f"Approving would exceed the {leave_type['name']} balance. Adjust the balance first.")
+
+
 def decide(db: Database, request_id: str, data: LeaveDecision, user: dict) -> LeaveRequestRead:
-    request = _request_or_404(db, request_id)
-    employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]}, {"manager_id": 1, "user_id": 1, "email": 1})
-    if _is_own_request(request, user, employee):
-        raise HTTPException(status_code=403, detail="You can't decide on your own leave request. An administrator or your manager decides it.")
-    if not _can_decide({**request, "status": "pending"}, user, employee):
-        raise HTTPException(status_code=403, detail="Only an administrator or this employee's manager can decide on this request.")
+    """Approve or reject the level the request is waiting at. The approver, their delegate, or HR (at the HR level)
+    decide normally; an HR manager or administrator at any other level decides as an override (reason required).
+    Approving the last level approves the request; a rejection at any level rejects it."""
+    request = _ensure_chain(db, _request_or_404(db, request_id))
+    employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]})
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    own = _is_own_request(request, user, employee)
+    if own:
+        raise HTTPException(status_code=403, detail="You can't decide on your own leave request.")
+    if request["status"] == "rejected" and data.decision == "approve" and can_manage_leave(user):
+        return _overturn_rejection(db, request, employee, data, user)
     if request["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"This request is already {request['status']}.")
-    if data.decision == "approve":
-        employee = _employee_or_404(db, request["employee_id"])
-        if employee["status"] not in CURRENT_STATUSES:
-            raise HTTPException(status_code=409, detail="This person has left the company, so the leave can't be approved.")
-        leave_type = _type_or_404(db, request["leave_type_id"])
-        ensure_month_open(db, _months(request["start_date"], request["end_date"]))
-        balance = _balances(db, employee, request["year"], [leave_type])[0]
-        if balance.available is not None and balance.available < 0:  # pending days (this one included) are already deducted
-            raise HTTPException(status_code=422, detail=f"Approving would exceed the {leave_type['name']} balance. Adjust the balance first.")
-    status = "approved" if data.decision == "approve" else "rejected"
+    today = today_ist().isoformat()
+    how, behalf = chain.authority(request, user, own, _viewer_delegators(db, user, today))
+    waiting = _serialize(db, [request], user)[0].waiting_for
+    if how is None:
+        raise HTTPException(status_code=403, detail=f"This request is waiting for {waiting}. Only they (or someone they "
+                                                     "delegated to) or an HR manager can decide it.")
     note = (data.note or "").strip() or None
+    override = how == "override"
+    if override and len(note or "") < 3:
+        raise HTTPException(status_code=422, detail=f"An override needs a reason: say why you are deciding instead of {waiting}.")
+    index, now = request["current_step"], _now()
+    steps = copy.deepcopy(request["approval_steps"])
+    bypassed = steps[index].get("approver_employee_id")
+    approved = data.decision == "approve"
+    steps[index].update(status="approved" if approved else "rejected", decided_by=user["_id"], decided_at=now, note=note,
+                        on_behalf_of=behalf, override=override, decided_as=how)
+    next_index = chain.activate(db, steps, index + 1, employee, now, finish_when_done=True) if approved and not override else None
+    status = "pending" if next_index is not None else ("approved" if approved else "rejected")
+    if status != "pending":
+        for later in steps[index + 1:]:
+            if later["status"] == "waiting":
+                later.update(status="skipped", skip_reason="overridden" if override else "not_needed", decided_at=now)
+    if status == "approved":
+        _check_approvable(db, request, employee)
+    fields = {**chain.position(steps, next_index), "status": status, "updated_at": now}
+    if status != "pending":
+        fields.update(decided_by=user["_id"], decided_at=now, decision_note=note, overridden=override)
+    result = db[LEAVE_REQUESTS].update_one({"_id": request_id, "status": "pending", "current_step": index}, {"$set": fields})
+    if result.modified_count != 1:
+        raise HTTPException(status_code=409, detail="Someone else acted on this request a moment ago. Refresh to see it.")
+    level = steps[index]["kind"]
+    if override:
+        # Who, when and why: kept separately so overrides can be reviewed on their own.
+        _audit(db, "leave_overridden", user, actor_email=user.get("email"), actor_role=user.get("role"),
+               employee_id=request["employee_id"], leave_request_id=request_id, decision=data.decision, level=level,
+               bypassed_approver_employee_id=bypassed, waiting_for=waiting, reason=note)
+    saved = _request_or_404(db, request_id)
+    view = _serialize(db, [saved], user)[0]
+    if status == "pending":
+        _audit(db, "leave_level_approved", user, employee_id=request["employee_id"], leave_request_id=request_id,
+               level=level, decided_as=how, on_behalf_of=behalf, note=note)
+        _notify_level(db, saved, employee, "applied for leave (approved at the previous level)")
+        _after_change(lambda: notifications.notify(
+            db, [notifications.user_id_for_employee(db, request["employee_id"])], "leave_progress",
+            "Your leave moved to the next approver", f"{_describe(saved)}. Now waiting for {view.waiting_for}.", "/leave",
+        ), request_id)
+    else:
+        _audit(db, f"leave_{status}", user, employee_id=request["employee_id"], leave_request_id=request_id, note=note,
+               level=level, decided_as=how, on_behalf_of=behalf, override=override)
+        _notify_employee(db, request, user, f"leave_{status}", f"Your leave was {status}", note)
+        if override and bypassed:
+            _after_change(lambda: notifications.notify(
+                db, [notifications.user_id_for_employee(db, bypassed)], "leave_overridden",
+                f"HR decided {employee.get('full_name', 'an employee')}'s leave",
+                f"{_describe(saved)} was {status} by HR while it waited for you. Reason: {note}", "/leave",
+            ), request_id)
+    return view
+
+
+def _overturn_rejection(db: Database, request: dict, employee: dict, data: LeaveDecision, user: dict) -> LeaveRequestRead:
+    """An HR manager or administrator approves leave that was rejected (a dispute). Reason required; audited."""
+    note = (data.note or "").strip()
+    if len(note) < 3:
+        raise HTTPException(status_code=422, detail="Give a reason for overturning the rejection.")
+    clash = db[LEAVE_REQUESTS].find_one({
+        "_id": {"$ne": request["_id"]}, "employee_id": request["employee_id"], "status": {"$in": list(OPEN_STATUSES)},
+        "start_date": {"$lte": request["end_date"]}, "end_date": {"$gte": request["start_date"]},
+    })
+    if clash:
+        raise HTTPException(status_code=409, detail=f"The employee now has {clash['status']} leave from {clash['start_date']} "
+                                                     f"to {clash['end_date']} on these dates. Cancel it first.")
+    _check_approvable(db, request, employee)
+    now = _now()
+    step = {"kind": "hr", "status": "approved", "override": True, "decided_by": user["_id"], "decided_at": now,
+            "note": note, "decided_as": "override"}
     result = db[LEAVE_REQUESTS].update_one(
-        {"_id": request_id, "status": "pending"},
-        {"$set": {"status": status, "decided_by": user["_id"], "decided_at": _now(), "decision_note": note, "updated_at": _now()}},
+        {"_id": request["_id"], "status": "rejected"},
+        {"$set": {"status": "approved", "decided_by": user["_id"], "decided_at": now, "decision_note": note, "overridden": True,
+                  "updated_at": now, "previous_decision": {"status": "rejected", "decided_by": request.get("decided_by"),
+                                                            "decided_at": request.get("decided_at"), "note": request.get("decision_note")}},
+         "$push": {"approval_steps": step}},
     )
     if result.modified_count != 1:
-        raise HTTPException(status_code=409, detail="Someone else decided on this request a moment ago. Refresh to see it.")
-    _audit(db, f"leave_{status}", user, employee_id=request["employee_id"], leave_request_id=request_id, note=note)
-    _notify_employee(db, request, user, f"leave_{status}", f"Your leave was {status}", note)
-    return _serialize(db, [_request_or_404(db, request_id)], user)[0]
+        raise HTTPException(status_code=409, detail="This request changed a moment ago. Refresh to see it.")
+    _audit(db, "leave_overridden", user, actor_email=user.get("email"), actor_role=user.get("role"),
+           employee_id=request["employee_id"], leave_request_id=request["_id"], decision="approve", level="rejected",
+           previous_decided_by=request.get("decided_by"), reason=note)
+    _audit(db, "leave_approved", user, employee_id=request["employee_id"], leave_request_id=request["_id"], note=note, override=True)
+    _notify_employee(db, request, user, "leave_approved", "Your leave was approved after HR review", note)
+    if request.get("decided_by") and request["decided_by"] != user["_id"]:
+        _after_change(lambda: notifications.notify(
+            db, [request["decided_by"]], "leave_overridden", "HR approved leave you rejected",
+            f"{employee.get('full_name', 'An employee')}: {_describe(request)}. Reason: {note}", "/leave",
+        ), request["_id"])
+    return _serialize(db, [_request_or_404(db, request["_id"])], user)[0]
+
+
+def escalate_overdue(db: Database) -> int:
+    """Background job: move requests on from a level that can no longer act (the approver left or lost their
+    account) or that waited past the escalation time. HR, the last level, never moves. Idempotent."""
+    _ensure_chains(db, {})
+    now = _now()
+    overdue = {r["_id"]: r for r in db[LEAVE_REQUESTS].find({"status": "pending", "current_due_at": {"$lte": now}}).limit(500)}
+    approvers = db[LEAVE_REQUESTS].distinct("current_approver_employee_id", {"status": "pending", "current_approver_employee_id": {"$ne": None}})
+    stuck = [a for a in approvers if chain.approver_problem(db, a, "") in ("left", "no_account")]
+    for request in db[LEAVE_REQUESTS].find({"status": "pending", "current_approver_employee_id": {"$in": stuck}}).limit(500):
+        overdue.setdefault(request["_id"], request)
+    moved = 0
+    for request in overdue.values():
+        index, steps = request.get("current_step"), copy.deepcopy(request.get("approval_steps") or [])
+        if index is None or index >= len(steps) or steps[index]["kind"] == "hr":
+            continue
+        employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]})
+        if employee is None:
+            continue
+        problem = chain.approver_problem(db, steps[index].get("approver_employee_id"), employee["_id"])
+        if problem:
+            steps[index].update(status="skipped", skip_reason=problem, decided_at=now)
+        else:
+            steps[index].update(status="escalated", skip_reason="no_response", decided_at=now)
+        next_index = chain.activate(db, steps, index + 1, employee, now)
+        result = db[LEAVE_REQUESTS].update_one(
+            {"_id": request["_id"], "status": "pending", "current_step": index},
+            {"$set": {**chain.position(steps, next_index), "updated_at": now}},
+        )
+        if result.modified_count != 1:
+            continue
+        moved += 1
+        db[AUDIT_LOGS].insert_one({"event": "leave_escalated", "user_id": None, "employee_id": request["employee_id"],
+                                   "leave_request_id": request["_id"], "from_level": steps[index]["kind"],
+                                   "reason": steps[index]["skip_reason"], "to_level": steps[next_index]["kind"], "created_at": now})
+        saved = db[LEAVE_REQUESTS].find_one({"_id": request["_id"]})
+        _notify_level(db, saved, employee, "is waiting for a leave decision (escalated)")
+    return moved
 
 
 def cancel(db: Database, request_id: str, data: LeaveCancel, user: dict) -> LeaveRequestRead:
     request = _request_or_404(db, request_id)
-    if not _is_hr(user) and user.get("employee_id") != request["employee_id"]:
+    if not can_manage_leave(user) and (user.get("role") != "employee" or user.get("employee_id") != request["employee_id"]):
         raise HTTPException(status_code=403, detail="You can only cancel your own leave.")
-    if user.get("role") == "recruiter" and request["status"] == "approved":
-        raise HTTPException(status_code=403, detail="Cancelling approved leave changes pay, so only an administrator can do it.")
     if request["status"] not in OPEN_STATUSES:
         raise HTTPException(status_code=409, detail=f"This request is already {request['status']}.")
     if not _can_cancel(request, user, today_ist().isoformat()):
         raise HTTPException(status_code=409, detail="This leave has already started. Ask HR to cancel it.")
     reason = (data.reason or "").strip() or None
-    if _is_hr(user) and request["status"] == "approved" and not reason:
+    if can_manage_leave(user) and request["status"] == "approved" and not reason:
         raise HTTPException(status_code=422, detail="Please give a reason for cancelling approved leave.")
     if request["status"] == "approved":  # pending leave never affected pay
         ensure_month_open(db, _months(request["start_date"], request["end_date"]))
@@ -507,18 +680,25 @@ def my_requests(db: Database, user: dict, year: int, page: int, page_size: int) 
 
 
 def team_requests(db: Database, user: dict, status_filter: str, page: int, page_size: int) -> LeaveRequestPage:
-    """Requests from the manager's direct reports, one status at a time (pending by default, soonest first)."""
+    """The approver's queue: pending requests waiting for them (or for someone whose approvals they hold today),
+    soonest first; other statuses: their direct reports' requests and requests they were an approver on."""
     manager = own_employee_record(db, user)
     report_ids = [e["_id"] for e in db[EMPLOYEES].find({"manager_id": manager["_id"]}, {"_id": 1})]
-    base = {"employee_id": {"$in": report_ids}}
-    order = [("start_date", 1), ("_id", 1)] if status_filter == "pending" else [("start_date", -1), ("_id", 1)]
-    return _page(db, {**base, "status": status_filter}, order, user, page, page_size, _status_counts(db, base))
+    _ensure_chains(db, {"employee_id": {"$in": report_ids}})
+    acting_for = [manager["_id"], *chain.active_delegators(db, manager["_id"], today_ist().isoformat())]
+    queue = {"status": "pending", "current_approver_employee_id": {"$in": acting_for}}
+    history = {"$or": [{"employee_id": {"$in": report_ids}}, {"approval_steps.approver_employee_id": manager["_id"]}]}
+    counts = {**_status_counts(db, history), "pending": db[LEAVE_REQUESTS].count_documents(queue)}
+    if status_filter == "pending":
+        return _page(db, queue, [("start_date", 1), ("_id", 1)], user, page, page_size, counts)
+    return _page(db, {**history, "status": status_filter}, [("start_date", -1), ("_id", 1)], user, page, page_size, counts)
 
 
 def list_requests(
     db: Database, viewer: dict, *, status_filter: str | None, employee_id: str | None, department_id: str | None,
-    q: str | None, start: date | None, end: date | None, page: int, page_size: int,
+    q: str | None, start: date | None, end: date | None, page: int, page_size: int, waiting_for_hr: bool = False,
 ) -> LeaveRequestPage:
+    _ensure_chains(db, {})
     query: dict = {}
     employee_filter: dict = {}
     if department_id:
@@ -536,7 +716,47 @@ def list_requests(
     if start:
         query["end_date"] = {"$gte": start.isoformat()}
     counts = _status_counts(db, query)
-    if status_filter:
+    if waiting_for_hr:  # the HR queue: requests whose chain reached the HR level
+        query.update(status="pending", current_level="hr")
+    elif status_filter:
         query["status"] = status_filter
     order = [("start_date", 1), ("_id", 1)] if status_filter == "pending" else [("start_date", -1), ("_id", 1)]
     return _page(db, query, order, viewer, page, page_size, counts)
+
+
+# --- Delegation (self-service) ---------------------------------------------------------------------
+
+def my_delegations(db: Database, user: dict) -> list[dict]:
+    return chain.list_delegations(db, today_ist().isoformat(), own_employee_record(db, user)["_id"])
+
+
+def delegate_my_approvals(db: Database, user: dict, data: LeaveDelegationCreate) -> dict:
+    """A manager hands their leave approvals to a colleague for a period (for example while on leave)."""
+    me = own_employee_record(db, user)
+    if data.delegator_employee_id and data.delegator_employee_id != me["_id"]:
+        raise HTTPException(status_code=403, detail="You can only hand over your own approvals.")
+    if not db[EMPLOYEES].count_documents({"manager_id": me["_id"], "status": {"$in": list(CURRENT_STATUSES)}}, limit=1):
+        raise HTTPException(status_code=422, detail="Nobody reports to you, so you have no leave approvals to hand over.")
+    return chain.create_delegation(db, user, me["_id"], data.delegate_employee_id, data.start_date, data.end_date,
+                                   data.note, today_ist())
+
+
+def revoke_my_delegation(db: Database, user: dict, delegation_id: str) -> dict:
+    me = own_employee_record(db, user)
+    return chain.revoke_delegation(db, user, delegation_id, today_ist().isoformat(), only_delegator=me["_id"])
+
+
+def delegate_candidates(db: Database, user: dict) -> list[dict]:
+    """Who a manager can hand approvals to: their own manager, peers, direct reports and department colleagues who
+    can sign in. Not the whole directory (least privilege)."""
+    me = own_employee_record(db, user)
+    near = [{"manager_id": me["_id"]}]
+    if me.get("manager_id"):
+        near += [{"_id": me["manager_id"]}, {"manager_id": me["manager_id"]}]
+    if me.get("department_id"):
+        near.append({"department_id": me["department_id"]})
+    rows = db[EMPLOYEES].find(
+        {"$or": near, "_id": {"$ne": me["_id"]}, "status": {"$in": list(CURRENT_STATUSES)}, "user_id": {"$nin": [None, ""]}},
+        {"full_name": 1},
+    ).sort("full_name", 1).limit(200)
+    return [{"id": row["_id"], "name": row.get("full_name", "Unknown employee")} for row in rows]

@@ -9,7 +9,7 @@ from app.core.database import MongoDatabase
 from app.schemas.attendance import EmployeeMonth, TodayAttendance
 from app.schemas.employees import EmployeeRead, OwnProfileUpdate
 from app.schemas.leave import (
-    LeaveApply, LeaveBalance, LeaveCancel, LeaveDecision, LeaveRequestPage, LeaveRequestRead, LeaveTypeRead, WorkingDaysQuote,
+    LeaveApply, LeaveBalance, LeaveCancel, LeaveDecision, LeaveDelegationCreate, LeaveDelegationPerson, LeaveDelegationRead, LeaveRequestPage, LeaveRequestRead, LeaveTypeRead, WorkingDaysQuote,
 )
 from app.services import attendance as attendance_service
 from app.services import employees as service
@@ -112,6 +112,28 @@ def team_leave_requests(
 @router.post("/leave/team-requests/{request_id}/decision", response_model=LeaveRequestRead)
 def decide_team_leave(request_id: str, data: LeaveDecision, db: MongoDatabase, user: EmployeeUser) -> LeaveRequestRead:
     return leave_service.decide(db, request_id, data, user)
+
+
+@router.get("/leave/delegates", response_model=list[LeaveDelegationPerson])
+def leave_delegate_candidates(db: MongoDatabase, user: EmployeeUser) -> list[dict]:
+    """Colleagues you can hand your leave approvals to."""
+    return leave_service.delegate_candidates(db, user)
+
+
+@router.get("/leave/delegations", response_model=list[LeaveDelegationRead])
+def my_leave_delegations(db: MongoDatabase, user: EmployeeUser) -> list[dict]:
+    """Delegations you gave (your approvals handled by a colleague) and received, still running or scheduled."""
+    return leave_service.my_delegations(db, user)
+
+
+@router.post("/leave/delegations", response_model=LeaveDelegationRead, status_code=201)
+def delegate_my_approvals(data: LeaveDelegationCreate, db: MongoDatabase, user: EmployeeUser) -> dict:
+    return leave_service.delegate_my_approvals(db, user, data)
+
+
+@router.post("/leave/delegations/{delegation_id}/revoke", response_model=LeaveDelegationRead)
+def revoke_my_delegation(delegation_id: str, db: MongoDatabase, user: EmployeeUser) -> dict:
+    return leave_service.revoke_my_delegation(db, user, delegation_id)
 
 
 # --- Payslips (finalized months only) ---

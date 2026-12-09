@@ -6,7 +6,7 @@ from fastapi.security import OAuth2PasswordBearer
 
 from app.core.database import MongoDatabase
 from app.models import USERS
-from app.security import decode_access_token
+from app.security import HR_ROLES, LEAVE_MANAGERS, decode_access_token, session_is_current
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -25,6 +25,8 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User session is no longer valid")
     if user.get("disabled"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This account has been deactivated")
+    if not session_is_current(payload, user):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Your password was changed. Sign in again.")
     return user
 
 
@@ -39,9 +41,6 @@ def require_admin(user: CurrentUser) -> dict:
 
 AdminUser = Annotated[dict, Depends(require_admin)]
 
-# Roles that may manage HR records (employees, departments). Extend as new roles are introduced.
-HR_ROLES = frozenset({"admin", "recruiter"})
-
 
 def require_hr(user: CurrentUser) -> dict:
     if user.get("role") not in HR_ROLES:
@@ -50,6 +49,16 @@ def require_hr(user: CurrentUser) -> dict:
 
 
 HRUser = Annotated[dict, Depends(require_hr)]
+
+
+def require_leave_manager(user: CurrentUser) -> dict:
+    """Everyone's leave: HR managers and administrators only. Recruiters are refused on the server, not just in the UI."""
+    if user.get("role") not in LEAVE_MANAGERS:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Leave is handled by HR managers and administrators.")
+    return user
+
+
+LeaveManagerUser = Annotated[dict, Depends(require_leave_manager)]
 
 
 def require_employee(user: CurrentUser) -> dict:

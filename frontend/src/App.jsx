@@ -4,6 +4,7 @@ import AppLayout from "./components/AppLayout";
 import LoginPage from "./pages/LoginPage";
 import SignupPage from "./pages/SignupPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
+import ResetPasswordPage from "./pages/ResetPasswordPage";
 import DashboardPage from "./pages/DashboardPage";
 import CandidatesPage from "./pages/CandidatesPage";
 import CandidateDetailPage from "./pages/CandidateDetailPage";
@@ -25,6 +26,7 @@ import PayrollPage from "./pages/PayrollPage";
 import MyPayslipsPage from "./pages/MyPayslipsPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import TeamAccessPage from "./pages/TeamAccessPage";
+import { canManageLeave } from "./services/navigation";
 
 const loadingScreen = <div className="screen-center"><span className="spinner" />Loading your workspace…</div>;
 
@@ -39,6 +41,8 @@ export default function App() {
   const publicRoutes = [
     <Route key="apply" path="/apply/:publicToken" element={<PublicApplyPage />} />,
     <Route key="evaluate" path="/evaluate/:token" element={<EvaluationPage />} />,
+    // Works signed in or out: an admin may open the link to check it, and it never signs anyone in.
+    <Route key="reset" path="/reset-password" element={<ResetPasswordPage />} />,
   ];
   // Until the saved session is checked we don't know the role, so the role-gated routes below
   // don't exist yet. Wait instead of letting "*" send a reload of /payroll, /team or /payslips to "/".
@@ -74,7 +78,7 @@ export default function App() {
           <Route path="employees/:employeeId" element={<EmployeeDetailPage />} />
           <Route path="attendance" element={<AttendancePage />} />
           <Route path="attendance/:employeeId" element={<EmployeeAttendancePage />} />
-          <Route path="leave" element={<LeavePage />} />
+          {canManageLeave(user) && <Route path="leave" element={<LeavePage />} />}
           <Route path="documents" element={<DocumentsPage />} />
           <Route path="assistant" element={<AssistantPage />} />
           {user?.role === "admin" && <Route path="payroll" element={<PayrollPage />} />}

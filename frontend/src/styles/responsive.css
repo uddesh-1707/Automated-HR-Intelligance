@@ -17,6 +17,10 @@
 
 @media (max-width: 900px) {
   .payslip-layout, .payslip-columns { grid-template-columns: 1fr; }
+  .screening-columns { grid-template-columns: 1fr; }
+  .screening-score { flex-direction: column; align-items: flex-start; }
+  .agent-workspace { grid-template-columns: 1fr; }
+  .agent-workspace .agent-history { max-height: 280px; }
 }
 
 /* Sidebar collapses to icons; the active item stays inverted. */

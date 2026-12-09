@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Query, status
 
-from app.api.deps import HRUser
+from app.api.deps import AdminUser, HRUser
 from app.core.database import MongoDatabase
 from app.schemas.employees import (
     DepartmentRead,
@@ -15,9 +15,11 @@ from app.schemas.employees import (
     EmployeeSummary,
     EmployeeUpdate,
 )
+from app.schemas import PasswordResetCreated, PasswordResetRead
 from app.schemas.invites import InviteCreated, InviteRead
 from app.services import employees as service
 from app.services import invites as invite_service
+from app.services import password_resets as reset_service
 
 router = APIRouter()
 
@@ -89,6 +91,19 @@ def exit_employee(employee_id: str, data: EmployeeExit, db: MongoDatabase, user:
 @router.get("/{employee_id}/history", response_model=list[EmployeeHistoryEntry])
 def employee_history(employee_id: str, db: MongoDatabase, user: HRUser) -> list[EmployeeHistoryEntry]:
     return service.employee_history(db, employee_id, user)
+
+
+@router.get("/{employee_id}/password-reset", response_model=PasswordResetRead | None)
+def latest_password_reset(employee_id: str, db: MongoDatabase, user: AdminUser) -> dict | None:
+    """The newest password reset link for this employee's account, if any (never the link itself)."""
+    service.get_employee(db, employee_id, user)
+    return reset_service.latest_reset(db, employee_id)
+
+
+@router.post("/{employee_id}/password-reset", response_model=PasswordResetCreated, status_code=status.HTTP_201_CREATED)
+def reset_password(employee_id: str, db: MongoDatabase, user: AdminUser) -> dict:
+    """A one-time link for the employee to choose a new password (admin only). An earlier open link stops working."""
+    return reset_service.create_reset(db, employee_id, user)
 
 
 @router.get("/{employee_id}/invite", response_model=InviteRead | None)

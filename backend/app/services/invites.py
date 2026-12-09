@@ -1,10 +1,13 @@
-"""Account invitations: HR (recruiter) accounts and employee self-service accounts.
+"""Account invitations (HR accounts: recruiter or HR manager; employee self-service accounts) and HR team roles.
 
 An administrator invites a work email for an HR account; HR invites an employee from their directory record. The
 person signs up with the one-time link. Only a SHA-256 hash of the token is stored, and claiming is atomic, so one
 invite creates at most one account. Both kinds live in the ``hr_invites`` collection, told apart by ``role``.
 
 The link is emailed when email is set up; the person who created the invite always gets it back to copy as well.
+
+Only administrators invite HR accounts and switch them between recruiter and HR manager (``change_role``): the
+change is audited, the person is told, and their sessions end so the new rights apply at once.
 """
 
 import hashlib
@@ -20,11 +23,13 @@ from pymongo.database import Database
 
 from app.core.config import settings
 from app.models import AUDIT_LOGS, EMPLOYEES, HR_INVITES, USERS, new_id
+from app.security import ROLE_LABELS
 from app.services.email_notifications import EmailDeliveryError, EmailNotConfigured, email_enabled, send_email
 
 logger = logging.getLogger(__name__)
 
 INVITED_ROLE = "recruiter"
+HR_INVITE_ROLES = ("recruiter", "hr_manager")
 EMPLOYEE_ROLE = "employee"
 
 
@@ -78,7 +83,7 @@ def _email_invite(invite: dict, signup_url: str) -> tuple[bool, str | None]:
         what = "HR has invited you to the employee self-service portal, where you can see your profile, attendance, leave and payslips."
     else:
         subject = "You're invited to join the HR team"
-        what = "An administrator has invited you to create an HR account."
+        what = f"An administrator has invited you to create an HR account ({ROLE_LABELS.get(invite['role'], 'HR')})."
     body = (
         f"Hello,\n\n{what}\n\nCreate your account with this link (it works once, until {expires}):\n{signup_url}\n\n"
         "If you weren't expecting this, you can ignore this email.\n"
@@ -117,7 +122,7 @@ def _create(db: Database, email: str, user: dict, role: str, employee_id: str | 
     db[HR_INVITES].insert_one(invite)
     db[AUDIT_LOGS].insert_one({
         "event": "employee_invite_created" if role == EMPLOYEE_ROLE else "hr_invite_created",
-        "invite_id": invite["_id"], "email": email, "employee_id": employee_id,
+        "invite_id": invite["_id"], "email": email, "employee_id": employee_id, "role": role,
         "actor_id": user["_id"], "created_at": now,
     })
     signup_url = _signup_url(token, email, role)
@@ -125,12 +130,14 @@ def _create(db: Database, email: str, user: dict, role: str, employee_id: str | 
     return {**invite_read(invite), "token": token, "signup_url": signup_url, "emailed": emailed, "email_error": email_error}
 
 
-def create_invite(db: Database, email: str, user: dict) -> dict:
-    """An administrator invites someone to create an HR (recruiter) account."""
+def create_invite(db: Database, email: str, user: dict, role: str = INVITED_ROLE) -> dict:
+    """An administrator invites someone to create an HR account: recruiter or HR manager."""
+    if role not in HR_INVITE_ROLES:
+        raise HTTPException(status_code=422, detail="HR invitations are for recruiters or HR managers.")
     email = email.strip().lower()
     if db[USERS].find_one({"email": email}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
-    return _create(db, email, user, INVITED_ROLE)
+    return _create(db, email, user, role)
 
 
 def create_employee_invite(db: Database, employee_id: str, user: dict) -> dict:
@@ -158,12 +165,17 @@ def latest_employee_invite(db: Database, employee_id: str) -> dict | None:
 
 
 def list_invites(db: Database, limit: int = 100) -> list[dict]:
-    """HR (recruiter) invitations, newest first. Employee invitations are shown on each employee's page."""
-    return [invite_read(item) for item in db[HR_INVITES].find({"role": INVITED_ROLE}).sort("created_at", -1).limit(limit)]
+    """HR invitations (recruiters and HR managers), newest first. Employee invitations are on each employee's page."""
+    return [invite_read(item) for item in db[HR_INVITES].find({"role": {"$in": list(HR_INVITE_ROLES)}}).sort("created_at", -1).limit(limit)]
+
+
+def _kind(role: str):
+    """Query value for one kind of invite: employee, or any HR role."""
+    return role if role == EMPLOYEE_ROLE else {"$in": list(HR_INVITE_ROLES)}
 
 
 def revoke_invite(db: Database, invite_id: str, user: dict, role: str = INVITED_ROLE) -> dict:
-    invite = db[HR_INVITES].find_one({"_id": invite_id, "role": role})
+    invite = db[HR_INVITES].find_one({"_id": invite_id, "role": _kind(role)})
     if invite is None:
         raise HTTPException(status_code=404, detail="Invitation not found.")
     if invite_status(invite) != "pending":
@@ -203,7 +215,7 @@ def claim_invite(db: Database, token: str | None, email: str, role: str = INVITE
         {
             "token_hash": _hash(token),
             "email": email,
-            "role": role,
+            "role": _kind(role),
             "used_at": None,
             "revoked_at": None,
             "expires_at": {"$gt": now},
@@ -213,7 +225,8 @@ def claim_invite(db: Database, token: str | None, email: str, role: str = INVITE
     )
     if claimed is None:
         invite = db[HR_INVITES].find_one({"token_hash": _hash(token)})
-        if invite is not None and invite["email"] == email and invite["role"] == role:
+        same_kind = invite is not None and (invite["role"] == EMPLOYEE_ROLE) == (role == EMPLOYEE_ROLE)
+        if invite is not None and invite["email"] == email and same_kind:
             who = "HR" if role == EMPLOYEE_ROLE else "an administrator"
             raise HTTPException(status_code=403, detail=f"This invitation is {invite_status(invite, now)}. Ask {who} for a new one.")
         raise refusal
@@ -227,3 +240,57 @@ def complete_invite(db: Database, invite_id: str, user_id: str) -> None:
 def release_invite(db: Database, invite_id: str) -> None:
     """Undo a claim when the account could not be created, so the link still works."""
     db[HR_INVITES].update_one({"_id": invite_id, "used_by": None}, {"$set": {"used_at": None}})
+
+
+# --- HR team roles (administrators only) ----------------------------------------------------------
+
+def hr_user_read(user: dict) -> dict:
+    return {"id": user["_id"], "email": user["email"], "role": user["role"], "role_label": ROLE_LABELS.get(user["role"], user["role"]),
+            "disabled": bool(user.get("disabled")), "created_at": user.get("created_at")}
+
+
+def list_hr_users(db: Database) -> list[dict]:
+    """Every HR-side account (administrators, HR managers, recruiters), administrators first."""
+    order = {"admin": 0, "hr_manager": 1, "recruiter": 2}
+    users = db[USERS].find({"role": {"$in": list(order)}}, {"email": 1, "role": 1, "disabled": 1, "created_at": 1}).limit(500)
+    return sorted((hr_user_read(u) for u in users), key=lambda u: (order[u["role"]], u["email"]))
+
+
+def change_role(db: Database, user_id: str, role: str, actor: dict, reason: str | None = None) -> dict:
+    """Assign or revoke the HR manager role: switch an HR account between recruiter and HR manager.
+    Administrator accounts are managed through deployment settings, never here."""
+    from app.services import notifications  # imported here: notifications is not needed by invitations
+
+    if role not in HR_INVITE_ROLES:
+        raise HTTPException(status_code=422, detail="Choose recruiter or HR manager.")
+    target = db[USERS].find_one({"_id": user_id})
+    if target is None:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    if target["_id"] == actor["_id"]:
+        raise HTTPException(status_code=409, detail="You can't change your own role.")
+    if target["role"] not in HR_INVITE_ROLES:
+        raise HTTPException(status_code=409, detail="Only recruiter and HR manager accounts can be switched here.")
+    if target.get("disabled"):
+        raise HTTPException(status_code=409, detail="This account is disabled.")
+    if target["role"] == role:
+        return hr_user_read(target)
+    updated = db[USERS].find_one_and_update(
+        {"_id": user_id, "role": target["role"]},
+        # New rights apply at once: older tokens stop working (see security.session_is_current).
+        {"$set": {"role": role, "role_changed_at": _now(), "role_changed_by": actor["_id"]}, "$inc": {"session_version": 1}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated is None:
+        raise HTTPException(status_code=409, detail="This account changed a moment ago. Refresh and try again.")
+    db[AUDIT_LOGS].insert_one({
+        "event": "hr_role_changed", "user_id": actor["_id"], "actor_email": actor.get("email"), "target_user_id": user_id,
+        "target_email": target["email"], "before": target["role"], "after": role, "reason": (reason or "").strip() or None,
+        "created_at": _now(),
+    })
+    granted = role == "hr_manager"
+    notifications.notify(
+        db, [user_id], "role_changed", f"You are now {'an' if granted else 'a'} {ROLE_LABELS[role]}",
+        "You can now handle leave escalations and overrides." if granted else "You no longer handle leave. Sign in again to continue.",
+        "/",
+    )
+    return hr_user_read(updated)

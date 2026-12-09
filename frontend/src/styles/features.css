@@ -452,3 +452,71 @@ button.att-cell:hover { background: var(--surface-3); }
 .agent-job-section ul { margin: 4px 0 0; padding-left: 18px; }
 .job-create-assistant { flex-wrap: wrap; }
 .job-create-assistant > div:nth-child(2) { flex: 1; min-width: 240px; }
+
+/* Screening */
+.screening-panel, .screening-job-panel { margin-bottom: 16px; }
+.screening-score { display: flex; align-items: center; gap: 18px; padding: 16px; border: 1px solid var(--line-strong); }
+.screening-score b { color: var(--ink-strong); font-size: .9rem; }
+.screening-score p { margin: 4px 0; color: var(--ink-soft); font-size: .85rem; line-height: 1.5; }
+.screening-score span { color: var(--muted); font: .75rem var(--font-mono); }
+.screening-note { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--accent); color: var(--ink-soft); font-size: .83rem; }
+.screening-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.screening-columns h3, .screening-questions h3 { margin: 0 0 6px; color: var(--muted); font: 600 .72rem var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+.screening-columns ul, .screening-questions ol { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: .85rem; line-height: 1.55; }
+.screening-questions { margin-top: 16px; }
+.screening-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0 8px; }
+.screening-rule { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0; padding: 12px; border: 1px solid var(--line); }
+.screening-rule label { display: grid; gap: 4px; color: var(--muted); font-size: .8rem; }
+.screening-rule input[type="number"] { width: 90px; }
+.screening-rule .screening-rule-toggle { display: flex; align-items: center; gap: 8px; color: var(--ink-soft); font-size: .85rem; flex: 1; min-width: 240px; }
+.screening-counts { margin: 4px 0 10px; color: var(--muted); font: .78rem var(--font-mono); }
+.screening-experience { display: block; margin-top: 3px; color: var(--muted); font-size: .75rem; }
+.screening-summary-cell { max-width: 420px; color: var(--ink-soft); font-size: .8rem; line-height: 1.45; }
+
+/* HR assistant chat history */
+.agent-workspace { display: grid; grid-template-columns: 280px minmax(0, 880px); gap: 16px; align-items: start; }
+.agent-workspace .agent-chat { max-width: none; }
+.agent-history { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--line); background: var(--surface); max-height: 680px; min-height: 0; }
+.assistant-floating-panel .agent-history { flex: 1; padding: 0; border: 0; background: none; max-height: none; overflow: hidden; }
+.agent-history-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.agent-history-list li { display: flex; align-items: center; gap: 4px; border: 1px solid transparent; }
+.agent-history-list li:hover { border-color: var(--line); }
+.agent-history-list li.active { border-color: var(--accent); }
+.agent-history-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; text-align: left; background: none; border: 0; color: var(--ink); cursor: pointer; font: inherit; }
+.agent-history-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.agent-history-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; }
+.agent-history-open .metadata { font-size: .7rem; }
+.agent-history-tools { display: flex; opacity: .55; }
+.agent-history-list li:hover .agent-history-tools, .agent-history-list li:focus-within .agent-history-tools { opacity: 1; }
+.agent-history-rename { flex: 1; display: flex; gap: 6px; padding: 4px; }
+.agent-history-rename input { flex: 1; min-width: 0; }
+
+/* Password reset (employee page, admin) */
+.password-reset { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 10px; }
+.password-reset .invite-link { align-self: stretch; }
+
+/* Assistant replies: lists and tables written by the AI model */
+.agent-bubble .agent-paragraph, .agent-bubble .agent-heading { margin: 0 0 6px; }
+.agent-bubble .agent-paragraph:last-child, .agent-bubble .agent-list:last-child { margin-bottom: 0; }
+.agent-bubble .agent-list { margin: 2px 0 8px; padding-left: 20px; white-space: normal; }
+.agent-bubble .agent-list li { margin: 2px 0; }
+.agent-bubble code { font-family: var(--font-mono); font-size: .82rem; padding: 0 4px; background: var(--surface-3, var(--surface-2)); border: 1px solid var(--line); }
+.agent-table { margin: 4px 0 8px; max-width: 100%; overflow-x: auto; white-space: normal; }
+.agent-table table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.agent-table th, .agent-table td { padding: 5px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.agent-table th { font-family: var(--font-mono); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); background: var(--surface-1, transparent); }
+
+/* Leave approvals */
+.waiting-for { display: block; margin-top: 4px; color: var(--ink-soft); font-size: .78rem; }
+.approval-details { margin-top: 4px; font-size: .78rem; }
+.approval-details summary { cursor: pointer; color: var(--accent); }
+.approval-trail { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.approval-step { display: grid; gap: 1px; padding-left: 10px; border-left: 2px solid var(--line-strong); }
+.approval-step b { font-size: .76rem; }
+.approval-step span, .approval-step small { color: var(--ink-soft); font-size: .74rem; }
+.approval-step.step-approved { border-left-color: var(--positive, var(--accent)); }
+.approval-step.step-rejected { border-left-color: var(--negative, var(--line-strong)); }
+.approval-step.step-pending { border-left-color: var(--accent); }
+.override-hint { display: block; width: 100%; color: var(--ink-soft); font-size: .76rem; }
+.escalation-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
+.escalation-form input { width: 64px; margin: 0 6px; }

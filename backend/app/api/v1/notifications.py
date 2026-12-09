@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.database import MongoDatabase
 from app.models import USERS
 from app.schemas.notifications import MarkedRead, NotificationPage, NotificationRead, UnreadCount
-from app.security import decode_access_token
+from app.security import decode_access_token, session_is_current
 from app.services import notifications as service
 from app.services.notification_hub import hub
 
@@ -69,12 +69,12 @@ async def notification_stream(websocket: WebSocket, db: MongoDatabase) -> None:
         token = json.loads(first).get("token") if first else None
         payload = decode_access_token(token) if isinstance(token, str) else None
         user_id = payload.get("sub") if payload else None
-        user = await run_in_threadpool(db[USERS].find_one, {"_id": user_id}, {"disabled": 1}) if user_id else None
+        user = await run_in_threadpool(db[USERS].find_one, {"_id": user_id}, {"disabled": 1, "session_version": 1}) if user_id else None
     except (asyncio.TimeoutError, ValueError, AttributeError, jwt.InvalidTokenError):
         user = None
     except WebSocketDisconnect:
         return
-    if user is None or user.get("disabled"):
+    if user is None or user.get("disabled") or not session_is_current(payload, user):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
@@ -91,9 +91,12 @@ async def notification_stream(websocket: WebSocket, db: MongoDatabase) -> None:
                 await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session expired")
                 break
             if now >= next_check:
-                current = await run_in_threadpool(db[USERS].find_one, {"_id": user["_id"]}, {"disabled": 1})
+                current = await run_in_threadpool(db[USERS].find_one, {"_id": user["_id"]}, {"disabled": 1, "session_version": 1})
                 if current is None or current.get("disabled"):
                     await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Account deactivated")
+                    break
+                if not session_is_current(payload, current):
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Password changed")
                     break
                 next_check = now + RECHECK_SECONDS
             getter = asyncio.create_task(queue.get())

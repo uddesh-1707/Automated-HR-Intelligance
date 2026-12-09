@@ -28,3 +28,25 @@ export function formatBalance(value) {
   if (value === null || value === undefined) return "No limit";
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
+
+export const APPROVAL_LEVELS = { manager: "Reporting manager", skip_manager: "Skip-level manager", hr: "HR" };
+
+// Chains an administrator can pick for a leave type. Levels always run in this order.
+export const APPROVAL_CHAINS = [
+  ["manager"],
+  ["manager", "skip_manager"],
+  ["manager", "hr"],
+  ["manager", "skip_manager", "hr"],
+  ["hr"]
+];
+
+export function chainLabel(chain = ["manager"]) {
+  return chain.map(level => APPROVAL_LEVELS[level] || level).join(" → ");
+}
+
+export const DECIDE_AS_TEXT = {
+  approver: "",
+  hr: "As HR",
+  delegate: "On behalf of",
+  override: "HR override"
+};

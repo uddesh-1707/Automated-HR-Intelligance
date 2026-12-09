@@ -37,8 +37,8 @@ describe("Recruitment page jobs", () => {
     });
     render(<MemoryRouter><CandidatesPage /></MemoryRouter>);
     const card = (await screen.findByRole("heading", { name: "QA Lead" })).closest("article");
-    // No applications: shortlisting is not offered yet.
-    expect(within(card).getByRole("button", { name: "Shortlist resumes" })).toBeDisabled();
+    // No applications: screening is not offered yet.
+    expect(within(card).getByRole("button", { name: "Screening" })).toBeDisabled();
 
     fireEvent.click(within(card).getByRole("button", { name: "Edit details" }));
     const form = screen.getByRole("form", { name: "Edit job" });

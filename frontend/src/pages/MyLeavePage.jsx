@@ -3,10 +3,11 @@ import { apiRequest } from "../services/api";
 import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { useToast } from "../components/Toast";
 import { todayIst } from "../services/attendanceOptions";
-import { BalanceCards, RequestsTable } from "../components/LeaveTables";
+import { BalanceCards, DelegationTable, RequestsTable } from "../components/LeaveTables";
 import { HALF_DAYS, formatDayCount, formatLeaveDates } from "../services/leaveOptions";
 
 const EMPTY_FORM = { leave_type_id: "", start_date: "", end_date: "", half_day: "", reason: "" };
+const EMPTY_DELEGATION = { delegate_employee_id: "", start_date: "", end_date: "", note: "" };
 
 export default function MyLeavePage() {
   const toast = useToast();
@@ -16,6 +17,10 @@ export default function MyLeavePage() {
   const [requests, setRequests] = useState([]);
   const [team, setTeam] = useState([]);
   const [isManager, setIsManager] = useState(false);
+  const [profile, setProfile] = useState(null);
+  const [delegations, setDelegations] = useState([]);
+  const [delegation, setDelegation] = useState(EMPTY_DELEGATION);
+  const [colleagues, setColleagues] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [quote, setQuote] = useState(null);
   const [notes, setNotes] = useState({});
@@ -28,11 +33,15 @@ export default function MyLeavePage() {
       apiRequest(`/me/leave/requests?year=${year}&page_size=100`),
       apiRequest("/me/profile")
     ])
-      .then(([balanceList, requestList, profile]) => {
+      .then(([balanceList, requestList, me]) => {
         setBalances(balanceList);
         setRequests(requestList.items);
-        setIsManager(profile.direct_report_count > 0);
-        if (profile.direct_report_count > 0) apiRequest("/me/leave/team-requests?status=pending&page_size=100").then(result => setTeam(result.items)).catch(() => setTeam([]));
+        setProfile(me);
+        setIsManager(me.direct_report_count > 0);
+        if (me.direct_report_count > 0) apiRequest("/me/leave/delegates").then(setColleagues).catch(() => setColleagues([]));
+        // Everyone loads the queue: a colleague handling someone's approvals (delegation) has no reports of their own.
+        apiRequest("/me/leave/team-requests?status=pending&page_size=100").then(result => setTeam(result.items)).catch(() => setTeam([]));
+        apiRequest("/me/leave/delegations").then(setDelegations).catch(() => setDelegations([]));
       })
       .catch(err => setError(err.message));
   }, [year]);
@@ -73,7 +82,7 @@ export default function MyLeavePage() {
         method: "POST",
         body: { ...form, end_date: form.end_date || form.start_date, half_day: form.half_day || null }
       });
-      toast.success(`${created.leave_type.name} requested for ${formatDayCount(created.days)}. Your manager or HR will review it.`);
+      toast.success(`${created.leave_type.name} requested for ${formatDayCount(created.days)}.${created.waiting_for ? ` Waiting for ${created.waiting_for}.` : ""}`);
       setForm(EMPTY_FORM);
       load();
     } catch (err) {
@@ -88,6 +97,28 @@ export default function MyLeavePage() {
     try {
       await apiRequest(`/me/leave/requests/${item.id}/cancel`, { method: "POST", body: {} });
       toast.success("Leave cancelled.");
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  async function delegate(event) {
+    event.preventDefault();
+    try {
+      await apiRequest("/me/leave/delegations", { method: "POST", body: { ...delegation, note: delegation.note || null } });
+      toast.success("Your approvals are handed over for those dates.");
+      setDelegation(EMPTY_DELEGATION);
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  async function endDelegation(item) {
+    try {
+      await apiRequest(`/me/leave/delegations/${item.id}/revoke`, { method: "POST" });
+      toast.success("Delegation ended.");
       load();
     } catch (err) {
       toast.error(err.message);
@@ -158,15 +189,16 @@ export default function MyLeavePage() {
         </aside>
       </div>
 
-      {isManager && (
+      {(isManager || team.length > 0) && (
         <section className="panel list-panel">
-          <div className="panel-heading"><div><div className="eyebrow">MY TEAM</div><h2>Waiting for your approval <span className="count-pill">{team.length}</span></h2><p className="muted">You can approve or reject leave for people who report to you. A note is required to reject.</p></div></div>
+          <div className="panel-heading"><div><div className="eyebrow">MY TEAM</div><h2>Waiting for your approval <span className="count-pill">{team.length}</span></h2><p className="muted">Requests waiting for you: your direct reports, later levels you approve at, and anyone whose approvals were handed to you. A note is required to reject. If you don't answer in time, the request moves on to the next level or HR.</p></div></div>
           {team.length === 0 ? <EmptyState title="Nothing waiting">New leave requests from your direct reports will appear here.</EmptyState> : (
             <RequestsTable
               requests={team}
               showEmployee
-              renderActions={item => item.status === "pending" && (
+              renderActions={item => item.status === "pending" && item.can_decide && (
                 <div className="decision-row">
+                  {item.decide_as === "delegate" && <small className="override-hint">On behalf of {item.on_behalf_of}</small>}
                   <input aria-label={`Note for ${item.employee.full_name}`} placeholder="Note (required to reject)" value={notes[item.id] || ""} onChange={e => setNotes({ ...notes, [item.id]: e.target.value })} />
                   <button className="button button-primary button-small" onClick={() => decide(item, "approve")}>Approve</button>
                   <button className="button button-quiet button-small" onClick={() => decide(item, "reject")}>Reject</button>
@@ -176,7 +208,25 @@ export default function MyLeavePage() {
           )}
         </section>
       )}
+
+      {(isManager || delegations.length > 0) && (
+        <section className="panel list-panel">
+          <div className="panel-heading"><div><div className="eyebrow">AWAY?</div><h2>Hand over my approvals</h2><p className="muted">Choose a colleague to approve your team's leave while you're away. They decide on your behalf, and the request records both of you.</p></div></div>
+          {isManager && (
+            <form className="type-form" onSubmit={delegate} aria-label="Hand over my approvals">
+              <select required aria-label="Colleague" value={delegation.delegate_employee_id} onChange={e => setDelegation({ ...delegation, delegate_employee_id: e.target.value })}>
+                <option value="">Colleague</option>
+                {colleagues.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <input required type="date" aria-label="From" min={todayIst()} value={delegation.start_date} onChange={e => setDelegation({ ...delegation, start_date: e.target.value })} />
+              <input required type="date" aria-label="To" min={delegation.start_date || todayIst()} value={delegation.end_date} onChange={e => setDelegation({ ...delegation, end_date: e.target.value })} />
+              <input maxLength="300" aria-label="Note" placeholder="Note (optional)" value={delegation.note} onChange={e => setDelegation({ ...delegation, note: e.target.value })} />
+              <button className="button button-primary button-small">Hand over</button>
+            </form>
+          )}
+          {delegations.length > 0 && <DelegationTable items={delegations} onRevoke={endDelegation} canRevoke={item => item.delegator.id === profile?.id} />}
+        </section>
+      )}
     </div>
   );
 }
-

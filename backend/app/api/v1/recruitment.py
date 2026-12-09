@@ -42,9 +42,11 @@ from app.schemas import (
     PublicApplicationReceipt,
     PublicJobRead,
     SemanticSearchRequest,
+    ScreeningAccept,
     ShortlistRequest,
     SemanticSearchResult,
 )
+from app.services import screening
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
@@ -77,8 +79,10 @@ JOB_FIELDS = (
     "education_requirements", "mandatory_criteria", "preferred_qualifications",
     "employment_type", "location", "openings", "opening_date", "deadline",
     "timezone", "questions", "scoring_weights", "status",
-    "interview_rounds",
+    "interview_rounds", "auto_screen", "auto_screen_min_match",
 )
+# Values for fields a job saved before they existed doesn't have.
+JOB_DEFAULTS = {"interview_rounds": [], "auto_screen": False, "auto_screen_min_match": screening.DEFAULT_MIN_MATCH}
 
 
 def validate_resume(filename: str, content_type: str, content: bytes) -> tuple[str, str]:
@@ -118,8 +122,7 @@ def save_resume(filename: str, content: bytes, extension: str) -> tuple[str, str
 def job_response(job: dict, db: MongoDatabase | None = None) -> dict:
     result = {
         "id": job["_id"],
-        **{key: job.get(key) for key in JOB_FIELDS if key != "interview_rounds"},
-        "interview_rounds": job.get("interview_rounds", []),
+        **{key: job.get(key, JOB_DEFAULTS.get(key)) for key in JOB_FIELDS},
     }
     result["is_active"] = job.get("status") == "published"
     result["public_url"] = (
@@ -182,11 +185,12 @@ def application_response(application: dict, candidate: dict, job: dict) -> Appli
                 if job.get("public_token") else None
             ),
             **{
-                key: job.get(key, [] if key == "interview_rounds" else None)
+                key: job.get(key, JOB_DEFAULTS.get(key))
                 for key in JOB_FIELDS
                 if key != "status"
             },
         },
+        "screening": screening.view(application),
         **{
             key: application.get(key, default)
             for key, default in (
@@ -195,6 +199,7 @@ def application_response(application: dict, candidate: dict, job: dict) -> Appli
                 ("shortlist_status", None),
                 ("shortlist_rank", None),
                 ("processing_status", "pending"),
+                ("processing_error", None),
                 ("parsing_status", "pending"),
                 ("embedding_status", "pending"),
                 ("matching_status", "pending"),
@@ -401,7 +406,12 @@ def update_job(job_id: str, db: MongoDatabase, user: HRUser, changes: dict[str, 
         db[JOBS].update_one({"_id": job_id}, {"$set": patch})
     except DuplicateKeyError:
         raise HTTPException(status_code=409, detail="A job with this title already exists.")
-    return job_response(db[JOBS].find_one({"_id": job_id}), db)
+    job = db[JOBS].find_one({"_id": job_id})
+    if any(key in screening.CRITERIA_FIELDS and fields[key] != existing.get(key) for key in fields):
+        screening.mark_job_stale(db, job_id)  # screened again in the background against the new criteria
+    if {"auto_screen", "auto_screen_min_match"} & set(fields) and job.get("auto_screen"):
+        screening.apply_rule_to_waiting(db, job)
+    return job_response(job, db)
 
 
 @router.post("/jobs/{job_id}/publish", response_model=JobRead)
@@ -499,7 +509,8 @@ def run_shortlisting(db: MongoDatabase, job: dict, user: dict, limit: int | None
     for row in rows:
         application = row["application"]
         update = {
-            "assessment": row["assessment"], "shortlist_status": row["status"], "shortlist_rank": row["rank"],
+            "assessment": row["assessment"], **screening.summary_fields(row["assessment"]),
+            "shortlist_status": row["status"], "shortlist_rank": row["rank"],
             "shortlist_assessed_at": now, "updated_at": now,
         }
         if apply and row["status"] == "shortlisted" and application.get("stage") == "needs_review":
@@ -509,7 +520,8 @@ def run_shortlisting(db: MongoDatabase, job: dict, user: dict, limit: int | None
                 "event": "application_shortlisted_from_resume", "application_id": application["_id"], "job_id": job_id,
                 "rank": row["rank"], "score": row["assessment"]["overall"], "user_id": user["_id"], "created_at": now,
             })
-        db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": update})
+        # The summary and questions described the old assessment: the background job writes new ones.
+        db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": update, "$unset": {"screening": ""}})
     db[JOBS].update_one({"_id": job_id}, {"$set": {"shortlist_limit": limit, "shortlist_run_at": now}})
     counts: dict[str, int] = {}
     for row in rows:
@@ -520,6 +532,29 @@ def run_shortlisting(db: MongoDatabase, job: dict, user: dict, limit: int | None
         "llm_used": any(row["assessment"].get("llm_used") for row in rows),
         "results": _shortlist_rows(db, job_id),
     }
+
+
+@router.get("/jobs/{job_id}/screening")
+def get_screening(
+    job_id: str,
+    db: MongoDatabase,
+    user: HRUser,
+    page: int = Query(default=1, ge=1, le=10_000),
+    page_size: int = Query(default=50, ge=1, le=100),
+) -> dict:
+    """The job's open applications ranked by match, each with its recommendation."""
+    job = db[JOBS].find_one({"_id": job_id})
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return screening.ranked(db, job, page, page_size)
+
+
+@router.post("/jobs/{job_id}/screening/accept")
+def accept_screening(job_id: str, data: ScreeningAccept, db: MongoDatabase, user: HRUser) -> dict:
+    """Accept the recommendations of waiting applications: Shortlist moves to Screening, Not a fit to Rejected."""
+    if db[JOBS].find_one({"_id": job_id}, {"_id": 1}) is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return screening.accept(db, user, job_id, data.application_ids, data.expected)
 
 
 @router.post("/jobs/{job_id}/shortlist")
@@ -854,6 +889,17 @@ def list_job_applications(
 @router.get("/applications/{application_id}/match-details", response_model=ApplicationRead)
 def get_match_details(application_id: str, db: MongoDatabase, user: HRUser) -> ApplicationRead:
     return get_application(application_id, db, user)
+
+
+@router.post("/applications/{application_id}/screen", response_model=ApplicationRead)
+def screen_application(application_id: str, db: MongoDatabase, user: HRUser) -> ApplicationRead:
+    """Screen the resume again against the job as it is now (match, recommendation, summary and questions)."""
+    if db[APPLICATIONS].find_one({"_id": application_id}, {"_id": 1}) is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    try:
+        return read_application(db, screening.screen(db, application_id, reassess=True))
+    except screening.ResumeUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.post("/applications/{application_id}/rerun-matching", status_code=status.HTTP_202_ACCEPTED)

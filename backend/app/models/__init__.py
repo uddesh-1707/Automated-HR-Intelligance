@@ -25,6 +25,7 @@ SETTINGS = "settings"
 LEAVE_TYPES = "leave_types"
 LEAVE_REQUESTS = "leave_requests"
 LEAVE_ADJUSTMENTS = "leave_adjustments"
+LEAVE_DELEGATIONS = "leave_delegations"
 PAYROLL_RUNS = "payroll_runs"
 PAYSLIPS = "payslips"
 EMPLOYEE_DOCUMENTS = "employee_documents"
@@ -32,6 +33,7 @@ POLICIES = "policies"
 POLICY_ACKNOWLEDGEMENTS = "policy_acknowledgements"
 HR_INVITES = "hr_invites"  # HR (recruiter) and employee account invitations, told apart by "role"
 SIGNUP_VERIFICATIONS = "signup_verifications"
+PASSWORD_RESETS = "password_resets"  # admin-started reset links for employee accounts (token hashes only)
 NOTIFICATIONS = "notifications"
 SCHEDULER_JOBS = "scheduler_jobs"
 AGENT_CONVERSATIONS = "agent_conversations"
@@ -101,6 +103,10 @@ def create_indexes(db: Database) -> None:
     db[LEAVE_REQUESTS].create_index([("employee_id", 1), ("start_date", 1)])
     db[LEAVE_REQUESTS].create_index([("status", 1), ("start_date", 1)])
     db[LEAVE_ADJUSTMENTS].create_index([("employee_id", 1), ("year", 1)])
+    db[LEAVE_REQUESTS].create_index([("status", 1), ("current_approver_employee_id", 1)])
+    db[LEAVE_REQUESTS].create_index([("status", 1), ("current_due_at", 1)])
+    db[LEAVE_DELEGATIONS].create_index([("delegator_employee_id", 1), ("start_date", 1), ("end_date", 1)])
+    db[LEAVE_DELEGATIONS].create_index([("delegate_employee_id", 1), ("start_date", 1), ("end_date", 1)])
     db[PAYROLL_RUNS].create_index("month", unique=True)  # one payroll run per month
     db[PAYSLIPS].create_index([("run_id", 1), ("employee_id", 1)], unique=True)
     db[PAYSLIPS].create_index([("employee_id", 1), ("month", 1)])
@@ -117,6 +123,12 @@ def create_indexes(db: Database) -> None:
     db[HR_INVITES].create_index([("email", 1), ("created_at", -1)])
     db[HR_INVITES].create_index([("employee_id", 1), ("created_at", -1)])
     db[SIGNUP_VERIFICATIONS].create_index("token_hash", unique=True)
+    db[PASSWORD_RESETS].create_index("token_hash", unique=True)
+    db[PASSWORD_RESETS].create_index([("employee_id", 1), ("created_at", -1)])
+    # Only one open link per account, even when two admins press Reset at the same moment.
+    db[PASSWORD_RESETS].create_index("user_id", unique=True, name="one_open_reset_per_user",
+                                     partialFilterExpression={"open": True})
+    db[PASSWORD_RESETS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # the audit log keeps the record
     db[SIGNUP_VERIFICATIONS].create_index("email")
     # Pending self-signups hold a password hash: MongoDB deletes them once the link expires.
     db[SIGNUP_VERIFICATIONS].create_index("expires_at", expireAfterSeconds=0)

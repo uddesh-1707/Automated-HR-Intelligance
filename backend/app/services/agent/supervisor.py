@@ -44,7 +44,8 @@ LLM_HIDDEN_KEYS = frozenset({"reason", "note", "body", "feedback", "parsed_resum
 DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("recruitment", re.compile(
         r"\b(candidates?|resumes?|cvs?|applicants?|jobs?(?! titles?\b)|openings?|postings?|vacanc(y|ies)|"
-        r"interviews?|interviewers?|shortlist\w*|hiring|recruit\w*|pipeline|(?:new|open|vacant) positions?|"
+        r"interviews?|interviewers?|shortlist\w*|hiring|recruit\w*|pipeline|(?:new|open|vacant) positions?|screening\s+(?:results?|recommendations?|ranking|scores?|list)|"
+        r"(?:accept|apply|approve)\s+(?:all\s+)?(?:the\s+)?(?:screening\s+)?recommendations?|best match(?:es)?|"
         r"(?:re)?schedul\w*\b.{0,40}\b(?:interviews?|rounds?|tech(?:nical)?|candidates?)|"
         r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?)\b|(?<!leave )(?<!my )\bapplications?\b", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holidays?|time off|vacation|balance|cl|sl|el|casual|sick|earned|days? off|wfh|away|out of office|cancel)\b", re.I)),
@@ -65,6 +66,10 @@ Use ONLY the tools provided. Rules:
 - Tools that change something only create a suggestion. Tell the person to review it and press Confirm; never claim
   it is done. Propose at most one change per reply.
 - Dates are YYYY-MM-DD. Today is {today}. Leave type codes: {leave_codes}.
+- Never show internal ids (long codes such as 3f2a9c1e-…) to the person: name the employee, leave type and dates.
+  Use ids only inside tool calls.
+- When the person can't do something themselves, say who can (leave results give waiting_for) instead of telling them
+  to press a button. Prefer short sentences or a short list; use a table only to compare several rows.
 - If a question belongs to another area, say what the person could ask instead.
 - Stay on HR topics for this company. Be brief and friendly."""
 
@@ -217,7 +222,8 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
     action_ids = [p["id"] for p in turn.proposals]
     store.append_turn(db, conversation["_id"], domain, [
         {"role": "user", "content": message},
-        {"role": "assistant", "content": reply, "action_ids": action_ids, "run_id": trace.id, "specialist": specialist.name},
+        {"role": "assistant", "content": reply, "action_ids": action_ids, "run_id": trace.id, "specialist": specialist.name,
+         "plan_ids": [plan["plan_id"] for plan in turn.plans]},
     ], specialist=specialist.name)
     trace.save(db, domain=domain, specialist=specialist.name, mode=mode, model=model)
     return {"conversation_id": conversation["_id"], "reply": reply, "domain": domain, "specialist": specialist.name, "mode": mode,

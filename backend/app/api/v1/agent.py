@@ -9,13 +9,14 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.api.deps import CurrentUser
 from app.core.config import settings
 from app.core.database import MongoDatabase
 from app.schemas.agent import (
     AgentAction, AgentActionEdit, AgentActionPage, ActionStatus, ChatRequest, ChatResponse, ConversationPage, ConversationRead,
+    ConversationRename, ConversationSummary,
 )
 from app.services.agent import actions, store, supervisor
 
@@ -55,13 +56,24 @@ def chat(data: ChatRequest, db: MongoDatabase, user: CurrentUser) -> dict:
 
 @router.get("/conversations", response_model=ConversationPage)
 def list_conversations(db: MongoDatabase, user: CurrentUser, page: int = Query(default=1, ge=1),
-                       page_size: int = Query(default=20, ge=1, le=100)) -> dict:
-    return store.list_conversations(db, user, page, page_size)
+                       page_size: int = Query(default=20, ge=1, le=100), q: str | None = Query(default=None, max_length=100)) -> dict:
+    return store.list_conversations(db, user, page, page_size, q)
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationRead)
 def read_conversation(conversation_id: str, db: MongoDatabase, user: CurrentUser) -> dict:
     return store.read_conversation(db, user, conversation_id)
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationSummary)
+def rename_conversation(conversation_id: str, data: ConversationRename, db: MongoDatabase, user: CurrentUser) -> dict:
+    return store.rename_conversation(db, user, conversation_id, data.title)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: str, db: MongoDatabase, user: CurrentUser) -> Response:
+    store.delete_conversation(db, user, conversation_id)
+    return Response(status_code=204)
 
 
 @router.get("/actions", response_model=AgentActionPage)

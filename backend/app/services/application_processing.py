@@ -19,6 +19,7 @@ from app.services.email_notifications import (
     send_email,
 )
 from app.services.resume_parser import extract_text, parse_resume
+from app.services import screening
 from app.services.semantic_matching import (
     MatchingNotConfigured,
     OpenAIEmbeddingClient,
@@ -104,7 +105,8 @@ def _store_assessment(db: Database, application: dict, parsed: dict, text: str) 
         assessment = shortlisting.assess_candidate(job, parsed, text, embedder=embedder, llm=llm)
         db[APPLICATIONS].update_one(
             {"_id": application["_id"]},
-            {"$set": {"assessment": assessment, "assessment_status": assessment["eligibility"]}},
+            {"$set": {"assessment": assessment, "assessment_status": assessment["eligibility"],
+                      **screening.summary_fields(assessment)}},
         )
     except Exception:
         logger.exception("Shortlisting assessment failed for application %s", application["_id"])
@@ -206,9 +208,17 @@ def _process_application(db: Database, application_id: str) -> None:
                 }
             },
         )
+        try:  # screened as "review" with the reason, so it never waits for a screening that can't happen
+            screening.screen(db, application_id)
+        except Exception:
+            logger.exception("Screening failed for application %s", application_id)
         return
 
     _store_assessment(db, application, parsed, text)
+    try:  # match %, recommendation, summary and interview questions; HR's auto-screen rule. Never blocks intake.
+        screening.screen(db, application_id, text=text)
+    except Exception:
+        logger.exception("Screening failed for application %s", application_id)
     if not settings.embedding_api_key or not settings.pinecone_api_key:
         missing = []
         if not settings.embedding_api_key:

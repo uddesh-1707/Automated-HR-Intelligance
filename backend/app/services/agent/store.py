@@ -4,12 +4,13 @@ Conversations keep the text people saw, capped at ``MAX_MESSAGES``. Traces recor
 took and whether they failed: never tool results or arguments' values, so no personal data is copied into them.
 """
 
+import re
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from pymongo.database import Database
 
-from app.models import AGENT_CONVERSATIONS, AGENT_RUNS, new_id
+from app.models import AGENT_ACTIONS, AGENT_CONVERSATIONS, AGENT_RUNS, AUDIT_LOGS, new_id
 
 MAX_MESSAGES = 100
 
@@ -48,19 +49,57 @@ def history_messages(conversation: dict, limit: int = 12) -> list[dict]:
             if m.get("role") in ("user", "assistant") and m.get("content")]
 
 
-def list_conversations(db: Database, user: dict, page: int, page_size: int) -> dict:
-    query = {"user_id": user["_id"]}
+def _summary(c: dict) -> dict:
+    return {"id": c["_id"], "title": c["title"], "domain": c.get("domain"), "specialist": c.get("specialist"),
+            "created_at": c["created_at"], "updated_at": c["updated_at"]}
+
+
+def list_conversations(db: Database, user: dict, page: int, page_size: int, q: str | None = None) -> dict:
+    """The person's own chats, most recent first. ``q`` matches the title or anything said in the chat."""
+    query: dict = {"user_id": user["_id"]}
+    if q and q.strip():
+        pattern = {"$regex": re.escape(q.strip()[:100]), "$options": "i"}
+        query["$or"] = [{"title": pattern}, {"messages.content": pattern}]
     total = db[AGENT_CONVERSATIONS].count_documents(query)
     rows = db[AGENT_CONVERSATIONS].find(query, {"messages": 0}).sort([("updated_at", -1), ("_id", 1)]).skip((page - 1) * page_size).limit(page_size)
-    return {"items": [{"id": r["_id"], "title": r["title"], "domain": r.get("domain"), "specialist": r.get("specialist"), "created_at": r["created_at"],
-                       "updated_at": r["updated_at"]} for r in rows], "total": total, "page": page, "page_size": page_size}
+    return {"items": [_summary(r) for r in rows], "total": total, "page": page, "page_size": page_size}
 
 
 def read_conversation(db: Database, user: dict, conversation_id: str) -> dict:
+    """A chat with its messages and the cards they showed (proposals in their current state; plan ids to reload)."""
+    from app.services.agent.actions import serialize  # actions imports tools; keep this module light to import
+
     c = get_conversation(db, user, conversation_id)
-    return {"id": c["_id"], "title": c["title"], "domain": c.get("domain"), "specialist": c.get("specialist"), "created_at": c["created_at"], "updated_at": c["updated_at"],
-            "messages": [{"role": m["role"], "content": m["content"], "at": m["at"], "action_ids": m.get("action_ids", []), "specialist": m.get("specialist")}
-                         for m in c.get("messages", [])]}
+    messages = c.get("messages", [])
+    action_ids = [a for m in messages for a in m.get("action_ids", [])]
+    found = {row["_id"]: serialize(row) for row in db[AGENT_ACTIONS].find({"_id": {"$in": action_ids}, "user_id": user["_id"]})} if action_ids else {}
+    # A job draft comes back with each follow-up answer; as in the live chat, its card shows only on the latest reply.
+    last = {action_id: index for index, m in enumerate(messages) for action_id in m.get("action_ids", [])}
+    return {**_summary(c), "messages": [
+        {"role": m["role"], "content": m["content"], "at": m["at"], "action_ids": m.get("action_ids", []), "specialist": m.get("specialist"),
+         "actions": [found[a] for a in m.get("action_ids", []) if a in found and last[a] == index], "plan_ids": m.get("plan_ids", [])}
+        for index, m in enumerate(messages)]}
+
+
+def rename_conversation(db: Database, user: dict, conversation_id: str, title: str) -> dict:
+    title = " ".join(title.split())[:80]
+    if not title:
+        raise HTTPException(status_code=422, detail="Give the chat a name.")
+    get_conversation(db, user, conversation_id)
+    # Renaming doesn't count as activity: the list order and the 90-day clean-up stay as they were.
+    db[AGENT_CONVERSATIONS].update_one({"_id": conversation_id, "user_id": user["_id"]}, {"$set": {"title": title}})
+    db[AUDIT_LOGS].insert_one({"event": "agent_conversation_renamed", "user_id": user["_id"], "conversation_id": conversation_id,
+                               "fields": ["title"], "created_at": _now()})
+    return _summary(get_conversation(db, user, conversation_id))
+
+
+def delete_conversation(db: Database, user: dict, conversation_id: str) -> None:
+    """Deletes the person's own chat text. Changes made from it stay, with their own audit entries."""
+    result = db[AGENT_CONVERSATIONS].delete_one({"_id": conversation_id, "user_id": user["_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    db[AUDIT_LOGS].insert_one({"event": "agent_conversation_deleted", "user_id": user["_id"], "conversation_id": conversation_id,
+                               "created_at": _now()})
 
 
 class RunTrace:

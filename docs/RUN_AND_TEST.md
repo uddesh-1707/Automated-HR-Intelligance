@@ -58,7 +58,7 @@ cd frontend && npm run build                                                  # 
 
 CI (`.github/workflows/ci.yml`) runs the same three on every push.
 
-The backend tests include the HR assistant's **routing evaluation** (`backend/tests/agent_eval/`, Phase 1): 287 real-style questions, each with the specialist and first tool expected. To print its report (accuracy per role and every miss):
+The backend tests include the HR assistant's **routing evaluation** (`backend/tests/agent_eval/`, Phase 1): 304 real-style questions, each with the specialist and first tool expected. To print its report (accuracy per role and every miss):
 
 ```bash
 cd backend && ./.venv/Scripts/python.exe -m pytest tests/agent_eval -s -q -p no:cacheprovider

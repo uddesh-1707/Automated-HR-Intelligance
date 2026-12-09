@@ -157,6 +157,9 @@ def test_scheduling_returns_a_plan_and_books_nothing(client, admin_headers, hiri
     assert "Schedule plan saved for HR review" in reply["reply"]
     assert db[INTERVIEW_PLANS].count_documents({}) == 1
     assert db[INTERVIEWS].count_documents({}) == interviews_before and calendar.events == []
+    # Reopened from the history, the reply still names its plan so the chat can show the card again.
+    saved = client.get(f"/api/v1/agent/conversations/{reply['conversation_id']}", headers=admin_headers).json()
+    assert saved["messages"][-1]["plan_ids"] == [reply["plans"][0]["plan_id"]]
 
 
 # --- LLM path ------------------------------------------------------------------------------------

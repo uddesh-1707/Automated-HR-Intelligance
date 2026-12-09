@@ -138,7 +138,7 @@ def test_leave_still_works_when_notifications_fail(client, admin_headers, team, 
     monkeypatch.setattr(notifications, "new_id", broken)
     request = _apply(client, team["asha"])
     assert db[LEAVE_REQUESTS].find_one({"_id": request["id"]})["status"] == "pending"
-    decided = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=admin_headers)
+    decided = client.post(f"{ME}/team-requests/{request['id']}/decision", json={"decision": "approve"}, headers=team["ravi"])
     assert decided.status_code == 200 and decided.json()["status"] == "approved"
 
 
@@ -193,6 +193,25 @@ def test_websocket_disconnects_an_account_disabled_mid_session(client, db, monke
     assert closed.value.code == 1008
 
 
+def test_websocket_refuses_and_drops_sessions_from_before_a_password_reset(client, db, monkeypatch):
+    from app.api.v1 import notifications as router
+
+    monkeypatch.setattr(router, "RECHECK_SECONDS", 0.05)
+    token, _headers = _login(client, "recruiter@example.com")
+    with client.websocket_connect(f"{API}/stream") as socket:
+        socket.send_json({"type": "auth", "token": token})
+        assert socket.receive_json() == {"type": "ready"}
+        db[USERS].update_one({"email": "recruiter@example.com"}, {"$inc": {"session_version": 1}})  # what a reset does
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+    assert closed.value.code == 1008
+    with client.websocket_connect(f"{API}/stream") as socket:
+        socket.send_json({"type": "auth", "token": token})
+        with pytest.raises(WebSocketDisconnect) as refused:
+            socket.receive_json()
+    assert refused.value.code == 1008
+
+
 def test_a_broken_notification_lookup_never_fails_a_decision(client, admin_headers, team, monkeypatch):
     from app.services import leave as leave_service
 
@@ -202,5 +221,10 @@ def test_a_broken_notification_lookup_never_fails_a_decision(client, admin_heade
         raise KeyError("days")
 
     monkeypatch.setattr(leave_service, "_describe", broken)
-    decided = client.post(f"{HR}/requests/{request['id']}/decision", json={"decision": "approve"}, headers=admin_headers)
+    decided = client.post(f"{ME}/team-requests/{request['id']}/decision", json={"decision": "approve"}, headers=team["ravi"])
     assert decided.status_code == 200 and decided.json()["status"] == "approved"
+    # An HR override notifies the bypassed manager too; a broken body still never fails the decision.
+    other = _apply(client, team["asha"], start="2026-12-15")
+    overridden = client.post(f"{HR}/requests/{other['id']}/decision", json={"decision": "reject", "note": "Team offsite"},
+                             headers=admin_headers)
+    assert overridden.status_code == 200 and overridden.json()["overridden"] is True

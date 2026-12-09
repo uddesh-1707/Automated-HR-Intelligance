@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import AgentChat from "./AgentChat";
+import AgentChat, { AssistantText } from "./AgentChat";
 
 const mocks = vi.hoisted(() => ({ apiRequest: vi.fn() }));
 
@@ -16,6 +16,33 @@ function ask(text) {
   fireEvent.change(screen.getByLabelText("Message the HR assistant"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
 }
+
+describe("AssistantText", () => {
+  it("shows the model's markdown tables and lists as tables and lists, never as HTML", () => {
+    const reply = [
+      "Here are the **pending** requests:",
+      "",
+      "| Employee | Type | Dates |",
+      "|---|---|---|",
+      "| Meera Iyer | LWP | 9–13 Dec |",
+      "| Asha Rao | `CL` | 15 Dec |",
+      "",
+      "- Waiting for HR",
+      "- <img src=x onerror=alert(1)> stays text",
+      "1. Open the Leave page"
+    ].join("\n");
+    const { container } = render(<AssistantText text={reply} />);
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Employee", "Type", "Dates"]);
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.getByText("pending", { selector: "strong" })).toBeTruthy();
+    expect(screen.getByText("CL", { selector: "code" })).toBeTruthy();
+    expect(container.querySelectorAll("ul li")).toHaveLength(2);
+    expect(container.querySelectorAll("ol li")).toHaveLength(1);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).not.toContain("|---|");
+  });
+});
 
 describe("AgentChat", () => {
   beforeEach(() => { cleanup(); vi.resetAllMocks(); });

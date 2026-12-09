@@ -32,6 +32,35 @@ class SelfSignupConfirm(BaseModel):
     token: str = Field(min_length=1, max_length=200)
 
 
+class PasswordResetToken(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class PasswordResetRead(BaseModel):
+    id: str
+    email: str
+    status: str  # pending, used, replaced or expired
+    created_at: datetime
+    expires_at: datetime
+    used_at: datetime | None = None
+
+
+class PasswordResetCreated(PasswordResetRead):
+    reset_url: str  # shown once; only its hash is stored
+    emailed: bool
+    email_error: str | None = None
+
+
+class PasswordResetCheck(BaseModel):
+    email: str
+    expires_at: datetime
+
+
 class MessageRead(BaseModel):
     message: str
 
@@ -172,6 +201,9 @@ class JobCreate(BaseModel):
     interview_rounds: list[InterviewRoundConfig] = Field(default_factory=list, max_length=50)
     scoring_weights: dict[str, float] = Field(default_factory=lambda: DEFAULT_SCORING_WEIGHTS.copy())
     status: Literal["draft", "published", "closed", "archived"] = "draft"
+    # HR's screening rule: new applications recommended for the shortlist at this match or above move to Screening.
+    auto_screen: bool = False
+    auto_screen_min_match: float = Field(default=70, ge=50, le=100)
 
     @field_validator("scoring_weights")
     @classmethod
@@ -266,6 +298,12 @@ class ApplicationReview(BaseModel):
     hr_notes: str = Field(default="", max_length=10000)
 
 
+class ScreeningAccept(BaseModel):
+    application_ids: list[str] = Field(min_length=1, max_length=100)
+    # What HR saw for each application ({id: recommendation}); one that changed since is skipped.
+    expected: dict[str, Literal["shortlist", "review", "not_a_fit"]] | None = Field(default=None, max_length=100)
+
+
 class ShortlistRequest(BaseModel):
     limit: int | None = Field(default=None, ge=1, le=500)
     apply: bool = False
@@ -286,7 +324,9 @@ class ApplicationRead(BaseModel):
     assessment: dict | None = None
     shortlist_status: str | None = None
     shortlist_rank: int | None = None
+    screening: dict | None = None
     processing_status: str = "pending"
+    processing_error: str | None = None
     parsing_status: str = "pending"
     embedding_status: str = "pending"
     matching_status: str = "pending"

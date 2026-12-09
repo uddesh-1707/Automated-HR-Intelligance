@@ -10,3 +10,10 @@ export function pageTitle(pathname, groups, extra = {}) {
     .sort((a, b) => b.to.length - a.to.length)[0];
   return (match || items.find(item => item.to === "/") || items[0])?.label || "";
 }
+
+export const ROLE_LABELS = { admin: "Administrator", hr_manager: "HR manager", recruiter: "Recruiter", employee: "Employee" };
+
+/** HR managers and administrators handle leave (escalations, overrides). Recruiters don't see leave at all. */
+export function canManageLeave(user) {
+  return user?.role === "admin" || user?.role === "hr_manager";
+}

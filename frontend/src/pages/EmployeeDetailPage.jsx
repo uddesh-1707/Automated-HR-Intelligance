@@ -242,9 +242,62 @@ export default function EmployeeDetailPage() {
               ...(exited ? [["Exit date", formatDate(employee.date_of_exit)], ["Exit reason", employee.exit_reason]] : [])
             ].map(([name, value]) => <div className="metadata" key={name}><span>{name}</span><b>{value}</b></div>)}
           </section>
-          <SelfServiceAccess employee={employee} />
+          <SelfServiceAccess employee={employee} isAdmin={isAdmin} />
         </aside>
       </div>
+    </div>
+  );
+}
+
+const RESET_STATUS = { pending: "Link not used yet", used: "Password changed", replaced: "Replaced by a newer link", expired: "Link expired", cancelled: "Closed: account deactivated" };
+const RESET_DATE = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
+
+// Admins only: a one-time link for the employee to choose a new password. Nobody else sees or sets the password, and
+// once it's changed the employee is signed out everywhere. The current password keeps working until the link is used.
+function PasswordReset({ employee }) {
+  const toast = useToast();
+  const [latest, setLatest] = useState(null);
+  const [created, setCreated] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setCreated(null);
+    setLatest(null);
+    let current = true;
+    apiRequest(`/employees/${employee.id}/password-reset`)
+      .then(result => { if (current) setLatest(result); })
+      .catch(() => { if (current) setLatest(null); });
+    return () => { current = false; };
+  }, [employee.id]);
+
+  async function reset() {
+    const again = latest?.status === "pending" ? " The earlier link will stop working." : "";
+    if (!window.confirm(`Create a password reset link for ${employee.email}?${again} Their current password keeps working until they use it.`)) return;
+    setBusy(true);
+    try {
+      const result = await apiRequest(`/employees/${employee.id}/password-reset`, { method: "POST" });
+      setCreated(result);
+      setLatest(result);
+      toast.success(result.emailed ? `Reset link emailed to ${result.email}.` : "Reset link created. Copy it and send it to the employee.");
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="password-reset">
+      {latest && (
+        <div className="metadata">
+          <span>Last reset link</span>
+          <b>{RESET_STATUS[latest.status] || latest.status} · {RESET_DATE.format(new Date(latest.used_at || latest.created_at))}</b>
+        </div>
+      )}
+      <button type="button" className="button button-small" disabled={busy} onClick={reset}>
+        {busy ? "Creating…" : "Reset password"}
+      </button>
+      {created && <InviteLinkCard invite={created} kind="reset" />}
     </div>
   );
 }
@@ -253,7 +306,7 @@ const INVITE_STATUS = { pending: "Invitation sent", used: "Joined", revoked: "Re
 
 // Whether this person can sign in to self-service, and a way for HR to invite them. Knowing someone's work email
 // isn't enough to claim their account: they need this link, or to verify the email themselves when signing up.
-function SelfServiceAccess({ employee }) {
+function SelfServiceAccess({ employee, isAdmin }) {
   const toast = useToast();
   const [latest, setLatest] = useState(null);
   const [created, setCreated] = useState(null);
@@ -289,7 +342,12 @@ function SelfServiceAccess({ employee }) {
     <section className="panel side-card" aria-label="Self-service access">
       <div className="eyebrow">SELF-SERVICE</div>
       <div className="side-divider" />
-      {employee.has_account ? <p className="muted">Has an account and signs in with {employee.email}.</p>
+      {employee.has_account ? (
+        <>
+          <p className="muted">Has an account and signs in with {employee.email}.</p>
+          {isAdmin && employee.status !== "exited" && <PasswordReset employee={employee} />}
+        </>
+      )
         : employee.status === "exited" ? <p className="muted">No account. People who have left can't be invited.</p>
         : (
           <>

@@ -18,7 +18,7 @@ from app.services.notification_hub import hub
 
 logger = logging.getLogger(__name__)
 
-HR_ROLES = ("admin", "recruiter")
+HR_ROLES = ("admin", "hr_manager", "recruiter")
 
 
 def _now() -> datetime:

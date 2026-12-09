@@ -21,7 +21,7 @@ from pydantic.json_schema import SkipJsonSchema
 from pymongo.database import Database
 
 from app.models import APPLICATIONS, CANDIDATES, JOBS
-from app.services import agent_tools, job_suggestions, recruitment_agent
+from app.services import agent_tools, job_suggestions, recruitment_agent, screening
 from app.services.agent.base import HR, Tool
 from app.services.attendance import IST
 
@@ -144,6 +144,25 @@ class ShortlistArgs(BaseModel):
     job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
     limit: int | None = Field(default=None, ge=1, le=500, description="How many to shortlist; defaults to the job's setting.")
     move_to_screening: bool = False
+
+
+class ScreeningArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+    recommendation: Literal["shortlist", "review", "not_a_fit"] | None = Field(
+        default=None, description="Only candidates with this recommendation.")
+    limit: int = Field(default=15, ge=1, le=50)
+
+
+class AcceptScreeningArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+    include_not_a_fit: bool = Field(default=False, description="Also reject the ones recommended as not a fit. Only when HR "
+                                                               "asked to reject them.")
+    # The waiting applications the summary named, so confirming changes exactly those. Not offered to the model.
+    application_ids: SkipJsonSchema[list[str]] = Field(default_factory=list, max_length=100)
+    # The recommendation each one had then: one that changed before confirming is skipped.
+    expected: SkipJsonSchema[dict[str, str]] = Field(default_factory=dict, max_length=100)
 
 
 # --- Helpers -------------------------------------------------------------------------------------
@@ -357,6 +376,68 @@ def shortlist_candidates(db: Database, user: dict, args: ShortlistArgs) -> dict:
     return _ok(agent_tools.run_shortlist(db, user, job, args.limit, args.move_to_screening))
 
 
+# --- Screening (match %, recommendation; HR's auto-screen rule) ----------------------------------
+
+RECOMMENDATION_WORDS = {"shortlist": "shortlist", "review": "review", "not_a_fit": "not a fit"}
+
+
+def screening_results(db: Database, user: dict, args: ScreeningArgs) -> dict:
+    """Ranked by match. Names and numbers only: the AI summaries are written from resume text, which stays out."""
+    job = _job(db, args.job)
+    data = screening.ranked(db, job, 1, 100)
+    rows = [item for item in data["items"] if not args.recommendation or (item["screening"] or {}).get("recommendation") == args.recommendation]
+    return {
+        "job_title": job["title"], "auto_screen": data["auto_screen"], "auto_screen_min_match": data["auto_screen_min_match"],
+        "counts": data["counts"], "waiting_to_accept": data["waiting_to_accept"], "count": len(rows),
+        "results": [{"application_id": item["application_id"], "candidate_name": item["candidate_name"], "stage": item["stage"],
+                     "match": (item["screening"] or {}).get("match"),
+                     "recommendation": (item["screening"] or {}).get("recommendation") or "pending",
+                     "moved_by_rule": bool((item["screening"] or {}).get("auto_screened_at"))} for item in rows[:args.limit]],
+    }
+
+
+def _waiting(db: Database, job: dict, include_not_a_fit: bool) -> list[dict]:
+    wanted = ["shortlist", "not_a_fit"] if include_not_a_fit else ["shortlist"]
+    return list(db[APPLICATIONS].find({"job_id": job["_id"], "stage": "needs_review", "screening_recommendation": {"$in": wanted}},
+                                      {"candidate_id": 1, "screening_recommendation": 1, "screening_match": 1})
+                .sort([("screening_match", -1), ("_id", 1)]).limit(100))
+
+
+def prepare_accept_screening(db: Database, user: dict, args: AcceptScreeningArgs) -> AcceptScreeningArgs:
+    """Store the job id and the applications waiting now, so confirming changes the ones the card named."""
+    job = _job(db, args.job)
+    waiting = _waiting(db, job, args.include_not_a_fit)
+    if not waiting:
+        raise HTTPException(status_code=422, detail=f"No applications for \"{job['title']}\" are waiting with a recommendation to "
+                                                    "accept. Candidates marked \"review\" need your decision on their page.")
+    return args.model_copy(update={"job": job["_id"], "application_ids": [row["_id"] for row in waiting],
+                                   "expected": {row["_id"]: row["screening_recommendation"] for row in waiting}})
+
+
+def summarize_accept_screening(db: Database, user: dict, args: AcceptScreeningArgs) -> str:
+    job = _job(db, args.job)
+    rows = list(db[APPLICATIONS].find({"_id": {"$in": args.application_ids}, "job_id": job["_id"]},
+                                      {"candidate_id": 1, "screening_recommendation": 1, "screening_match": 1}))
+    names = {c["_id"]: c.get("name") for c in db[CANDIDATES].find({"_id": {"$in": [r["candidate_id"] for r in rows]}}, {"name": 1})}
+
+    def listed(recommendation: str) -> list[str]:
+        return [f"{names.get(r['candidate_id']) or 'Unnamed'} ({r.get('screening_match') or 0:g}%)" for r in rows
+                if r.get("screening_recommendation") == recommendation]
+
+    moving, rejecting = listed("shortlist"), listed("not_a_fit")
+    parts = [f"Accept the screening recommendations for \"{job['title']}\":"]
+    if moving:
+        parts.append(f"move {len(moving)} to Screening ({', '.join(moving[:10])}{', …' if len(moving) > 10 else ''})")
+    if rejecting:
+        parts.append(f"{'and ' if moving else ''}reject {len(rejecting)} ({', '.join(rejecting[:10])}{', …' if len(rejecting) > 10 else ''})")
+    return " ".join(parts) + ". Candidates marked \"review\" are left for you."
+
+
+def accept_screening(db: Database, user: dict, args: AcceptScreeningArgs) -> dict:
+    job = _job(db, args.job)
+    return screening.accept(db, user, job["_id"], args.application_ids, args.expected or None)
+
+
 # Guards: a change must be something HR asked for in their own words, as the older Recruitment assistant requires.
 def _said(message: str, pattern: str) -> bool:
     return bool(re.search(pattern, message or "", re.I))
@@ -383,10 +464,21 @@ def guard_email(args: EmailDraftArgs, message: str) -> str | None:
 
 
 def guard_shortlist(args: ShortlistArgs, message: str) -> str | None:
+    if re.match(r"\s*(who|whom|what|which|how|should)\b", message or "", re.I):
+        return ("That's a question, not a request to rank again: every application is screened when it arrives, so "
+                "answer it with screening_results.")
     if not _said(message, r"\b(shortlist|rank|screen|re-?rank)\b"):
         return "Ask for the shortlist explicitly, for example \"shortlist candidates for Data Analyst\"."
     if args.move_to_screening and not _said(message, r"\b(move|advance|promote|screening)\b"):
         return "Shortlisting doesn't move anyone unless you ask: say \"and move them to screening\"."
+    return None
+
+
+def guard_accept_screening(args: AcceptScreeningArgs, message: str) -> str | None:
+    if not (_said(message, r"\b(accept|apply|approve|move|advance|go ahead)\b") and _said(message, r"\brecommend")):
+        return "Say it in your own words, for example \"accept the screening recommendations for Data Analyst\"."
+    if args.include_not_a_fit and not _said(message, r"\breject"):
+        return "Rejecting candidates needs you to say so: \"… and reject the ones that are not a fit\"."
     return None
 
 
@@ -414,7 +506,15 @@ RECRUITMENT_TOOLS = [
          edit=edit_job_draft),
     Tool("draft_candidate_email", "recruitment", "Propose saving an email draft to a candidate (never sent here). No internal scores "
          "or HR notes in it. Needs confirmation.", HR, "write", EmailDraftArgs, draft_candidate_email, summarize_email_draft, guard=guard_email),
-    Tool("shortlist_candidates", "recruitment", "Propose ranking a job's applications against its description and saving the "
-         "shortlist (optionally moving eligible ones to screening). Needs confirmation.", HR, "write", ShortlistArgs,
+    Tool("shortlist_candidates", "recruitment", "Propose ranking a job's applications again against its description and saving "
+         "the shortlist (optionally moving eligible ones to screening). Only when HR asks to rank or re-run it: applications are "
+         "screened automatically, so for \"who should I shortlist\" use screening_results. Needs confirmation.", HR, "write", ShortlistArgs,
          shortlist_candidates, summarize_shortlist, prepare=prepare_shortlist, guard=guard_shortlist),
+    Tool("screening_results", "recruitment", "Automatic screening of a job's applicants, best match first: match %, the "
+         "recommendation (shortlist, review, not a fit), stage, and whether the job's auto-screen rule moved them. Use it for "
+         "\"who should I shortlist\", match scores and recommendations.", HR, "read", ScreeningArgs, screening_results),
+    Tool("accept_screening", "recruitment", "Propose accepting a job's screening recommendations: waiting candidates "
+         "recommended for the shortlist move to Screening; with include_not_a_fit, the not-a-fit ones are rejected. "
+         "Needs confirmation.", HR, "write", AcceptScreeningArgs, accept_screening, summarize_accept_screening,
+         prepare=prepare_accept_screening, guard=guard_accept_screening),
 ]

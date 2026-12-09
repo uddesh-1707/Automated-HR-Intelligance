@@ -346,11 +346,69 @@ def _call_raw(name, arguments):
     return LLMResponse(content="", tool_calls=[ToolCall(id="raw", name=name, arguments=arguments)])
 
 
-def test_recruiters_are_not_offered_leave_decisions(client, admin_headers, recruiter_headers, team, db):
+def test_recruiters_get_no_leave_tools(client, admin_headers, recruiter_headers, team, db):
+    """Least privilege: recruiters are HR staff but get no leave data or leave actions, in the assistant too."""
     recruiter = db[USERS].find_one({"_id": "recruiter-id"})
     admin = db[USERS].find_one({"_id": "admin-id"})
-    assert "decide_leave" not in {tool.name for tool in tools_for(recruiter)}
-    assert "decide_leave" in {tool.name for tool in tools_for(admin)}
-    assert "hr_pending_leave" in {tool.name for tool in tools_for(recruiter)}  # they can still see the queue
-    reply = _chat(client, recruiter_headers, "approve 0123456789abcdef01234567")["reply"]
-    assert "administrator" in reply and "Confirm" not in reply
+    hr_manager = {**recruiter, "role": "hr_manager"}
+    recruiter_tools = {tool.name for tool in tools_for(recruiter)}
+    assert not recruiter_tools & {"decide_leave", "hr_pending_leave", "on_leave_today"}
+    assert {"decide_leave", "hr_pending_leave", "on_leave_today"} <= {tool.name for tool in tools_for(admin)}
+    assert {"decide_leave", "hr_pending_leave", "on_leave_today"} <= {tool.name for tool in tools_for(hr_manager)}
+    for message in ("approve 0123456789abcdef01234567", "show pending leave requests", "who is on leave today"):
+        reply = _chat(client, recruiter_headers, message)["reply"]
+        assert "reporting manager" in reply and "HR managers" in reply and "Confirm" not in reply, (message, reply)
+
+
+# --- Chat history --------------------------------------------------------------------------------
+
+CONVERSATIONS = "/api/v1/agent/conversations"
+
+
+def test_history_lists_searches_renames_and_deletes_own_chats_only(client, team, db):
+    asha, mira = team["asha"][1], team["mira"][1]
+    first = _chat(client, asha, "How many leaves do I have?")["conversation_id"]
+    second = _chat(client, asha, "Who is my manager?")["conversation_id"]
+    _chat(client, mira, "How many leaves do I have?")
+
+    listed = client.get(CONVERSATIONS, headers=asha).json()
+    assert listed["total"] == 2 and [c["id"] for c in listed["items"]] == [second, first]  # newest first, own only
+    # Search finds a chat by its title or by what was said in it (the reply mentions Casual Leave).
+    assert [c["id"] for c in client.get(CONVERSATIONS, params={"q": "casual leave"}, headers=asha).json()["items"]] == [first]
+    assert client.get(CONVERSATIONS, params={"q": "(.*"}, headers=asha).json()["total"] == 0  # regex characters are literal
+
+    renamed = client.patch(f"{CONVERSATIONS}/{first}", json={"title": "  My   balances "}, headers=asha)
+    assert renamed.status_code == 200 and renamed.json()["title"] == "My balances"
+    renamed_audit = db[AUDIT_LOGS].find_one({"event": "agent_conversation_renamed", "conversation_id": first})
+    assert renamed_audit["fields"] == ["title"] and "My balances" not in str(renamed_audit)  # field names only
+    assert client.patch(f"{CONVERSATIONS}/{first}", json={"title": "   "}, headers=asha).status_code == 422
+    assert client.patch(f"{CONVERSATIONS}/{first}", json={"title": "Mine now"}, headers=mira).status_code == 404
+    # Renaming isn't activity: the order stays.
+    assert [c["id"] for c in client.get(CONVERSATIONS, headers=asha).json()["items"]] == [second, first]
+
+    assert client.delete(f"{CONVERSATIONS}/{first}", headers=mira).status_code == 404
+    assert client.delete(f"{CONVERSATIONS}/{first}", headers=asha).status_code == 204
+    assert client.get(f"{CONVERSATIONS}/{first}", headers=asha).status_code == 404
+    assert db[AUDIT_LOGS].find_one({"event": "agent_conversation_deleted", "conversation_id": first}) is not None
+    assert client.get(CONVERSATIONS, headers=asha).json()["total"] == 1
+
+
+def test_reopened_chat_shows_its_cards_and_continues_with_its_context(client, team, db):
+    asha = team["asha"][1]
+    reply = _chat(client, asha, "Apply CL on 10 Dec because of a family function")
+    action_id = reply["actions"][0]["id"]
+    assert client.post(f"{ACTIONS}/{action_id}/confirm", headers=asha).json()["status"] == "executed"
+
+    saved = client.get(f"{CONVERSATIONS}/{reply['conversation_id']}", headers=asha).json()
+    card = saved["messages"][1]["actions"]
+    assert [a["id"] for a in card] == [action_id] and card[0]["status"] == "executed"  # the card in its current state
+    assert saved["messages"][1]["plan_ids"] == []
+    # A proposal returned again by a later reply (a job draft after each answer) shows only on that latest reply.
+    from app.services.agent import store as chat_store
+    chat_store.append_turn(db, reply["conversation_id"], "leave", [
+        {"role": "user", "content": "ok"}, {"role": "assistant", "content": "Still waiting.", "action_ids": [action_id]}])
+    again = client.get(f"{CONVERSATIONS}/{reply['conversation_id']}", headers=asha).json()["messages"]
+    assert again[1]["actions"] == [] and [a["id"] for a in again[3]["actions"]] == [action_id]
+    # Carrying on in the same chat keeps its domain: a short follow-up is still about leave.
+    follow_up = _chat(client, asha, "and my requests?", reply["conversation_id"])
+    assert follow_up["conversation_id"] == reply["conversation_id"] and follow_up["domain"] == "leave"

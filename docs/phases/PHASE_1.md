@@ -140,6 +140,44 @@ Asked for after testing: the assistant should collect every field of a job posti
 - **Job drafts are faster.** With the AI model, a draft took about 30 seconds: one model call to pick the tool, one to write the suggestions, and a third whose answer was thrown away, because the assistant writes the follow-up question itself. That third call is gone. The chat also says "Drafting the job posting… this can take up to half a minute." while it waits, and any answer slower than 8 seconds shows "Still working… the AI model is taking a moment." Tests: the LLM job-draft test checks that the model is called once; a new `AgentChat` test covers the wait messages.
 - **Maximum experience stays removed**, as decided above: "4-6 years" is saved as a minimum of 4.
 
+## Automatic resume screening (added after manual testing)
+
+Asked for by the user after reviewing a candidate whose page showed "ATS pending" and an assessment waiting for HR: matching a resume with the job description should happen on its own, with a match percentage, a recommendation and help for the next step.
+
+- **Every application is screened when it arrives** (`services/screening.py`, called from `application_processing`). It reuses the evidence-based assessment (`shortlisting.assess_candidate`): the match % is its overall score and the recommendation comes from its eligibility (eligible → **shortlist**, needs review → **review**, not eligible → **not a fit**; "not a fit" needs a semantic or AI check, never wording alone). The AI model never decides these.
+- **Insights:** a summary, strengths, gaps, an experience note and 3–5 interview questions. With an AI model they are written from the redacted resume (capped at 8,000 characters, sent as data, validated JSON, no protected attributes); without one, or if the answer is unusable, they are written from the assessment. The candidate page says which.
+- **Per-job rule** (`auto_screen`, `auto_screen_min_match` 50–100, default 70, off by default): a new application recommended for the shortlist at or above the minimum moves to **Screening** once (`auto_screened_at`, audited as `application_auto_screened`). Turning the rule on applies it to applications already waiting. **Nobody is rejected automatically**; HR can move anyone back.
+- **Accepting recommendations:** on the candidate page (one) or in the job's **Screening** panel (ticked rows, best match first): shortlist → Screening, not a fit → rejected (asks first), review is left to HR. The request sends what HR saw (`expected`); an application whose recommendation changed since is skipped. Audited as `screening_recommendation_accepted`.
+- **Kept current:** changing a job's criteria marks its open applications stale; the `rescreen_applications` job (every 5 minutes, 5 per run, claimed so only one process screens each) screens them again and also writes insights for applications from before this change. **Re-screen** on the candidate page does it at once; if the resume file can't be read the earlier result is kept (409).
+- **HR assistant:** "who should I shortlist for Data Analyst?", "screening results for …", "best matches for …" read `screening_results`; "accept the recommendations for Data Analyst" proposes `accept_screening` (confirm to apply; it rejects only when the message says "reject the rest"). New evaluation cases (304 in total).
+- **API:** `GET /recruitment/jobs/{id}/screening`, `POST /recruitment/jobs/{id}/screening/accept` (`application_ids`, `expected`), `POST /recruitment/applications/{id}/screen`; jobs gain `auto_screen` and `auto_screen_min_match`; applications gain `screening` and `processing_error`.
+- **Reviewed with the `code-review` skill** (9 findings, all verified and fixed with regression tests): accepting from an old page could apply a changed recommendation; a missing resume file replaced a good assessment; applications whose processing failed were never screened (and the page never showed why: `processing_error` was not returned); rerunning the shortlist left old insights; "screening" in a leave request was routed to recruitment; "Can you re-run the shortlist…?" was refused as a question; the rule form showed on closed jobs; two processes could screen the same application; the background job had no time limit.
+- Tests: new `tests/test_screening.py` (17), `components/Screening.test.jsx` (6).
+
+**Try it:** open a job's **Screening** panel on the Candidates page: candidates are ranked by match with a recommendation and summary. Tick the rule, set 60%, **Save rule**: strong matches waiting move to Screening. Open a candidate: the match, strengths, gaps and interview questions are on the page with **Accept** and **Re-screen**. In the HR assistant ask "who should I shortlist for <job>?".
+
+## HR assistant chat history (added after manual testing)
+
+Asked for by the user: chats disappeared on reload or when leaving the page, although the server already kept them.
+
+- **History:** the HR assistant page lists your chats beside the conversation, newest first; employees open it with **History** in the floating panel. Search (titles and messages), rename (✎), delete (×, asks first; changes confirmed in the chat stay). Chats are kept 90 days after their last message.
+- **Carry on:** opening a chat restores its messages with their cards in their current state (a confirmed leave shows Done; a job draft shows once, on its latest reply) and reloads interview plans. The next message continues that chat, so follow-ups like "and the trainee role?" keep their context. The chat you had open reopens after a reload.
+- **API:** `GET /agent/conversations?q=`, `PATCH /agent/conversations/{id}` (`title`), `DELETE /agent/conversations/{id}`; conversation messages return `actions` and `plan_ids`. Rename and delete are audited.
+- Tests: `tests/test_agent.py` (2 new), `components/AgentChatHistory.test.jsx` (6).
+
+**Try it:** open the HR assistant, ask two questions, reload the page: the chat is still there and selected in **Chat history**. Press **New chat**, ask something else, then click the first chat and ask a follow-up. Rename one with ✎ and search for a word from its answer.
+
+## Password reset for employee accounts (added after manual testing)
+
+Asked for after an employee's forgotten password could only be changed in the database by hand.
+
+- **Admins only:** the employee page's Self-service card has **Reset password** (asks first). It shows a one-time link (also emailed to the employee when email is set up) and the last link's status: not used yet, password changed, replaced, expired, or closed because the account was deactivated.
+- **The employee chooses the password** on `/reset-password` (12+ characters, typed twice). Opening the link changes nothing; the old password works until the form is sent. Afterwards every session is signed out, including the notification bell's live connection, and the employee gets a notice (and an email when set up).
+- **API:** `POST` / `GET /employees/{id}/password-reset` (admin), `POST /auth/password-reset/check`, `POST /auth/password-reset`. New collection `password_resets` (token hashes only, kept 90 days); `PASSWORD_RESET_EXPIRY_HOURS` (default 24).
+- Tests: `tests/test_password_resets.py` (7), a WebSocket test in `test_notifications.py`, `pages/ResetPasswordPage.test.jsx` (3), 2 in `EmployeeDetailPage.test.jsx`.
+
+**Try it:** sign in as an admin, open an employee who has an account (People), press **Reset password**, copy the link and open it in a private window. Set a new password: the employee's open sessions sign out, the old password stops working and the new one works. Press Reset password again: the earlier link stops working.
+
 ## Files
 
 - Backend:

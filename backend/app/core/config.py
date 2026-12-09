@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     evaluation_link_expiry_days: int = Field(default=14, ge=1, le=90)
     hr_invite_expiry_days: int = Field(default=7, ge=1, le=30)
     signup_verification_expiry_hours: int = Field(default=24, ge=1, le=168)
+    password_reset_expiry_hours: int = Field(default=24, ge=1, le=168)
     # Background jobs (stuck-record cleanup, document expiry reminders). Turn off for one-off scripts or extra workers.
     scheduler_enabled: bool = True
     agent_chat_enabled: bool = True  # the HR assistant (/agent); sends HR data to the LLM provider when one is configured

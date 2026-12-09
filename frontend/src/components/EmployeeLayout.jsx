@@ -45,7 +45,7 @@ export default function EmployeeLayout() {
         <div className="page-content"><Outlet /></div>
       </main>
       <div className="assistant-widget" role="complementary" aria-label="HR assistant launcher">
-        {assistantOpen && <AgentChat floating onClose={() => setAssistantOpen(false)} />}
+        {assistantOpen && <AgentChat floating history onClose={() => setAssistantOpen(false)} />}
         <button
           type="button"
           className={`assistant-launcher${assistantOpen ? " assistant-launcher-open" : ""}`}

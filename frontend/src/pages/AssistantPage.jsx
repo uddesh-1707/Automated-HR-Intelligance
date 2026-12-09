@@ -10,7 +10,7 @@ export default function AssistantPage() {
           <p className="muted">Leave queue, who's away, people search, notifications and recruitment: jobs, candidates, shortlists, interview outcomes and scheduling. Each question goes to the matching specialist; changes wait for your Confirm.</p>
         </div>
       </div>
-      <AgentChat isHr />
+      <AgentChat isHr history />
     </div>
   );
 }

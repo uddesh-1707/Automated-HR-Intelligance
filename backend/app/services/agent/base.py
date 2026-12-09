@@ -7,11 +7,15 @@ from typing import Any, Literal
 from pydantic import BaseModel
 from pymongo.database import Database
 
-HR_ROLES = frozenset({"admin", "recruiter"})
+from app.security import HR_ROLES, LEAVE_MANAGERS
+
 EMPLOYEE = frozenset({"employee"})
 HR = HR_ROLES
 EVERYONE = HR_ROLES | EMPLOYEE
-LEAVE_DECIDERS = frozenset({"admin", "employee"})  # recruiters can't decide leave (it changes pay); managers are employees
+LEAVE_HR = LEAVE_MANAGERS  # everyone's leave: HR managers and administrators, never recruiters (least privilege)
+# Who may decide: managers (employees) for their own approval step, HR managers and administrators (escalations,
+# overrides). Whether this person may decide this request is checked by the leave service.
+LEAVE_DECIDERS = frozenset({"admin", "hr_manager", "employee"})
 
 Domain = Literal["leave", "attendance", "people", "documents", "payroll", "notifications", "recruitment"]
 

@@ -78,6 +78,12 @@ class ConversationMessage(BaseModel):
     at: datetime
     action_ids: list[str] = Field(default_factory=list)
     specialist: str | None = None
+    actions: list[AgentAction] = Field(default_factory=list)  # the cards this reply showed, in their current state
+    plan_ids: list[str] = Field(default_factory=list)  # interview plans this reply prepared (reload each one)
+
+
+class ConversationRename(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
 
 
 class ConversationRead(ConversationSummary):

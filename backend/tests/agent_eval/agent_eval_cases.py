@@ -36,6 +36,7 @@ EMPLOYEE = [
     ("employee", "I need a sick leave on 10 Dec", "time", "apply_leave"),
     ("employee", "Book EL from 14 Dec to 16 Dec for a trip", "time", "apply_leave"),
     ("employee", "take casual leave on 2026-12-11", "time", "apply_leave"),
+    ("employee", "apply sick leave tomorrow for my health screening", "time", "apply_leave"),
     ("employee", "apply half day CL tomorrow afternoon", "time", "apply_leave"),
     ("employee", "request SL for today because I have a fever", "time", "apply_leave"),
     ("employee", "apply earned leave day after tomorrow", "time", "apply_leave"),
@@ -210,6 +211,15 @@ HR_COMMON = [
     ("rank applicants for Workflow Engineer", "recruitment", "shortlist_candidates"),
     ("shortlist and move eligible candidates to screening for Data Analyst", "recruitment", "shortlist_candidates"),
     ("screen the resumes for Workflow Engineer", "recruitment", "shortlist_candidates"),
+    # Recruitment: automatic screening (results are a question; accepting them is a proposal)
+    ("who should I shortlist for Data Analyst?", "recruitment", "screening_results"),
+    ("show the screening results for Workflow Engineer", "recruitment", "screening_results"),
+    ("what does the AI recommend for Data Analyst applicants?", "recruitment", "screening_results"),
+    ("best matches for Workflow Engineer", "recruitment", "screening_results"),
+    ("match percentage of the Data Analyst candidates", "recruitment", "screening_results"),
+    ("accept the screening recommendations for Workflow Engineer", "recruitment", "accept_screening"),
+    ("move the recommended candidates for Data Analyst to screening", "recruitment", "accept_screening"),
+    ("accept the recommendations for Workflow Engineer and reject the rest", "recruitment", "accept_screening"),
     # Recruitment: stage changes (proposal)
     ("move application {app} to screening", "recruitment", "set_application_stage"),
     ("reject application {app}", "recruitment", "set_application_stage"),
@@ -230,7 +240,10 @@ HR_COMMON = [
     ("what can you do", "general", None),
 ]
 
-RECRUITER = [("recruiter", m, s, t) for m, s, t in HR_COMMON] + [
+# Recruiters get no leave tools (least privilege, 2026-12-09: leave is handled by reporting managers, HR managers and
+# administrators). The leave questions still route to Time, which tells them who handles leave.
+LEAVE_HR_TOOLS = {"hr_pending_leave", "on_leave_today"}
+RECRUITER = [("recruiter", m, s, None if t in LEAVE_HR_TOOLS else t) for m, s, t in HR_COMMON] + [
     ("recruiter", "approve {leave}", "time", None),  # recruiters can't decide leave
     ("recruiter", "reject {leave} because of a deadline", "time", None),
     ("recruiter", "approve leave request {leave}", "time", None),
@@ -248,4 +261,11 @@ ADMIN = [("admin", m, s, t) for m, s, t in HR_COMMON] + [
     ("admin", "how many people are in the directory", "people", "headcount"),
 ]
 
-CASES = EMPLOYEE + RECRUITER + ADMIN
+HR_MANAGER = [("hr_manager", m, s, t) for m, s, t in HR_COMMON] + [
+    ("hr_manager", "approve {leave}", "time", "decide_leave"),
+    ("hr_manager", "reject {leave} because the manager is on leave", "time", "decide_leave"),
+    ("hr_manager", "which leave requests are waiting for HR", "time", "hr_pending_leave"),
+    ("hr_manager", "show salary of Asha", "payroll", None),
+]
+
+CASES = EMPLOYEE + RECRUITER + ADMIN + HR_MANAGER

@@ -107,14 +107,22 @@ def _requests_text(requests: list[dict], empty: str, with_ids: bool = False) -> 
         when = r["start_date"] if r["start_date"] == r["end_date"] else f"{r['start_date']} to {r['end_date']}"
         who = f"{r['employee']}: " if with_ids else ""
         ref = f" (ref {r['id']})" if with_ids or r.get("can_cancel") else ""
-        lines.append(f"- {who}{r['type']} {when}, {_days(r['days'])}, {r['status']}{ref}")
+        waiting = f", waiting for {r['waiting_for']}" if r.get("waiting_for") else ""
+        lines.append(f"- {who}{r['type']} {when}, {_days(r['days'])}, {r['status']}{waiting}{ref}")
     return "\n".join(lines)
+
+
+RECRUITER_LEAVE = ("Leave isn't part of the recruiter role. Each request goes to the employee's reporting manager; "
+                   "HR managers and administrators handle escalations and overrides. Ask one of them if something is stuck.")
 
 
 def help_text(user: dict) -> str:
     if user.get("role") in HR_ROLES:
-        return ("I can show the pending leave queue, who's on leave today, headcount, find people in the directory and "
-                "your unread notifications. Administrators can approve or reject leave. For recruitment I can list jobs, "
+        leave = ("I can show the pending leave queue (with who each request waits for), who's on leave today, " if user.get("role") != "recruiter"
+                 else "I can show ")
+        return (leave + "headcount, find people in the directory and your unread notifications. "
+                + ("Reporting managers approve leave first; you handle escalations and overrides. " if user.get("role") != "recruiter" else "")
+                + "For recruitment I can list jobs, "
                 "summarize hiring, find candidates, shortlist, prepare interview schedules and change a candidate's stage. "
                 "You confirm each change.")
     return ("I can help with your leave (balances, requests, applying or cancelling), attendance (today, this month, "
@@ -130,8 +138,8 @@ def _rules_leave(turn: Turn, message: str) -> str:
     request_id = REQUEST_ID.search(message)
     head = split_reason(message)[0].lower()
     decision = re.search(r"\b(approve|reject|decline)\b", head)
-    if decision and request_id and user.get("role") == "recruiter":
-        return "Only an administrator or the employee's manager can approve or reject leave, because it changes pay."
+    if user.get("role") == "recruiter":
+        return RECRUITER_LEAVE
     if decision and request_id:
         args = {"request_id": request_id.group(1), "decision": "approve" if decision.group(1) == "approve" else "reject",
                 "note": split_reason(message)[1]}
@@ -407,6 +415,42 @@ def proposal_reply(action: dict) -> str:
     return action["summary"] + "\nPress Confirm to go ahead."
 
 
+# Questions about the automatic screening ("who should I shortlist for Data Analyst?"), not a request to run it again.
+SCREENING_QUESTION = re.compile(
+    r"\bwho should (?:i|we) (?:shortlist|interview|move|consider|pick)\b|\b(?:screening|match(?:ing)?) (?:results?|scores?|ranking)\b|"
+    r"\b(?:ai|screening|your) recommendations?\b|\bwhat (?:does|do) (?:the )?(?:ai|screening) recommend\b|\bbest match(?:es)?\b|"
+    r"\bmatch (?:%|percent(?:age)?)", re.I)
+RECOMMENDATION_LABELS = {"shortlist": "shortlist", "review": "review", "not_a_fit": "not a fit", "pending": "not screened yet"}
+
+
+def _screening_job(head: str) -> str | None:
+    """The job in "accept the recommendations for Data Analyst and reject the rest": the title ends at the next clause."""
+    title = _job_title(head)
+    if not title:
+        return None
+    return re.split(r"\s+(?:and|but|then)\s+|[,;]", title, maxsplit=1)[0].strip(" \"'") or None
+
+
+def _screening_text(result: dict) -> str:
+    counts, waiting = result["counts"], result["waiting_to_accept"]
+    text = (f"Screening for {result['job_title']}: {counts['shortlist']} to shortlist, {counts['review']} to review, "
+            f"{counts['not_a_fit']} not a fit" + (f", {counts['pending']} not screened yet" if counts.get("pending") else "") + ".")
+    if not result["results"]:
+        return text + " No open applications."
+    for row in result["results"]:
+        match = "no score" if row["match"] is None else f"{row['match']:g}%"
+        moved = " (moved by the job's rule)" if row["moved_by_rule"] else ""
+        text += (f"\n- {row['candidate_name'] or 'Unnamed'}: {match}, "
+                 f"{RECOMMENDATION_LABELS.get(row['recommendation'], row['recommendation'])}, "
+                 f"{str(row['stage']).replace('_', ' ')}{moved} (ref {row['application_id']})")
+    text += (f"\nAuto-screen is on: {result['auto_screen_min_match']:g}% or more moves to Screening by itself." if result["auto_screen"]
+             else "\nAuto-screen is off for this job (turn it on in the job's Screening panel on the Recruitment page).")
+    if waiting["shortlist"] or waiting["not_a_fit"]:
+        text += (f"\n{waiting['shortlist']} waiting to move to Screening, {waiting['not_a_fit']} not a fit. Say \"accept the "
+                 f"recommendations for {result['job_title']}\" to move them (add \"and reject the rest\" to reject the not-a-fit ones).")
+    return text
+
+
 def _rules_recruitment(turn: Turn, message: str) -> str:
     head = split_reason(message)[0].strip()
     lower = head.lower()
@@ -431,6 +475,13 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
         score = f"ATS {item['ats_score']:g}/100" if isinstance(item.get("ats_score"), (int, float)) else "not scored yet"
         return (f"{item['candidate_name']} applied for {item['job_title']}: stage {str(item.get('stage') or '').replace('_', ' ')}, {score}. "
                 f"Missing criteria: {missing}.")
+    if re.search(r"\brecommend", lower) and re.search(r"\b(accept|apply|approve|move|advance|go ahead)\b", lower) \
+            and not QUESTION_START.match(head):
+        proposal = turn.propose("accept_screening", {"job": _screening_job(head),
+                                                     "include_not_a_fit": bool(re.search(r"\breject", lower))})
+        return proposal_reply(proposal)
+    if SCREENING_QUESTION.search(lower):
+        return _screening_text(turn.read("screening_results", {"job": _screening_job(head)}))
     if re.search(r"\bemails?\b", lower):
         return EMAIL_HELP
     if re.search(r"\b(shortlist|rank|re-?rank|screen)\b", lower) and not QUESTION_START.match(head):
