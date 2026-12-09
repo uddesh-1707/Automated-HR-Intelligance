@@ -309,6 +309,7 @@ def _schedule_plan(
     original_message: str,
     context_job_id: str | None,
     context: dict | None = None,
+    interviewers: list[str] | None = None,
 ) -> dict:
     if not re.search(r"\b(schedule|reschedule|book)\b", original_message, re.IGNORECASE):
         return {"error": "An explicit HR scheduling instruction is required before creating a plan."}
@@ -339,6 +340,7 @@ def _schedule_plan(
         job_id=selected_job_id,
         instruction=original_message,
         application_ids=application_ids,
+        interviewers=interviewers or None,
     )
     return _create_plan(db, request, user)
 

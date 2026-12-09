@@ -28,6 +28,8 @@ from app.schemas import (
     ProgressionOverrideRequest,
 )
 from app.services.google_calendar import CalendarNotConfigured, CalendarUnavailable, GoogleCalendar
+from app.services.attendance import IST
+from app.services.leave import approved_leave_dates
 from app.services.semantic_resolver import semantic_scores
 from app.services.interview_notifications import notify_interview, summarize as summarize_notifications
 from app.services.pipeline import set_pipeline_status
@@ -654,6 +656,9 @@ def _find_slot(
 
     local_start = window_start.astimezone(zone).date()
     local_end = window_end.astimezone(zone).date()
+    # Interviewers on approved leave (company days, IST) aren't available, whatever their calendar says.
+    leave_days = approved_leave_dates(db, list(round_config.required_interviewers),
+                                      window_start.astimezone(IST).date(), window_end.astimezone(IST).date())
     day = local_start
     while day <= local_end:
         slot_time = datetime.combine(day, time(round_config.working_day_start_hour), tzinfo=zone)
@@ -673,7 +678,9 @@ def _find_slot(
             ):
                 slot_time += timedelta(minutes=round_config.slot_interval_minutes)
                 continue
-            if start_utc >= window_start and end_utc <= window_end:
+            on_leave = bool(leave_days) and (slot_time.astimezone(IST).date().isoformat() in leave_days
+                                             or slot_end.astimezone(IST).date().isoformat() in leave_days)
+            if start_utc >= window_start and end_utc <= window_end and not on_leave:
                 reserved_overlap = any(start_utc < reserved_end and end_utc > reserved_start for reserved_start, reserved_end in reservations)
                 if not reserved_overlap and not _local_conflict(
                     db,
@@ -736,6 +743,11 @@ def _create_plan(db: MongoDatabase, request: InterviewSchedulePlanRequest, user:
     if round_config is None:
         names = ", ".join(item.name for item in sorted(rounds, key=lambda item: item.order))
         return _clarification(f"Which configured interview round should be scheduled for {job['title']}? Configured rounds: {names}.")
+    if request.interviewers:
+        # Interviewers HR chose for this plan replace the round's list for this plan only (stored with it and used at
+        # confirmation); the job's round configuration is not changed.
+        round_config = round_config.model_copy(update={
+            "required_interviewers": list(dict.fromkeys(email.strip().lower() for email in request.interviewers))})
 
     window_start, window_end = _window(request, job.get("timezone", "UTC"))
     explicit_passes: list[str] = []  # instruction wording never substitutes for a recorded outcome

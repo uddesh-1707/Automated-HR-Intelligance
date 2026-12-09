@@ -77,6 +77,7 @@ def read_conversation(db: Database, user: dict, conversation_id: str) -> dict:
     last = {action_id: index for index, m in enumerate(messages) for action_id in m.get("action_ids", [])}
     return {**_summary(c), "messages": [
         {"role": m["role"], "content": m["content"], "at": m["at"], "action_ids": m.get("action_ids", []), "specialist": m.get("specialist"),
+         "consulted": m.get("consulted", []),
          "actions": [found[a] for a in m.get("action_ids", []) if a in found and last[a] == index], "plan_ids": m.get("plan_ids", [])}
         for index, m in enumerate(messages)]}
 

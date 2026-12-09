@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import AgentChat, { AssistantText } from "./AgentChat";
+import AgentChat, { AssistantText, specialistLabel } from "./AgentChat";
 
 const mocks = vi.hoisted(() => ({ apiRequest: vi.fn() }));
 
@@ -107,6 +107,19 @@ describe("AgentChat", () => {
     ask("hello again");
     expect(await screen.findByText("The HR assistant is turned off.")).toBeTruthy();
     expect(mocks.apiRequest).toHaveBeenLastCalledWith("/agent/chat", { method: "POST", body: { message: "hello again", conversation_id: "c-9" } });
+  });
+
+  it("labels a reply answered by several specialists and the ones they asked", async () => {
+    expect(specialistLabel("recruitment+time", ["people"])).toBe("Recruitment + Leave and attendance · asked People");
+    expect(specialistLabel("payroll")).toBe("Payroll");
+    mocks.apiRequest.mockResolvedValueOnce({
+      conversation_id: "c-20", reply: "**Recruitment:** Press Confirm.\n\n**Leave and attendance:** Nobody is away.",
+      domain: "leave", specialist: "recruitment+time", specialists: ["recruitment", "time"], consulted: ["people"],
+      mode: "llm", actions: [], plans: [], tool_calls: []
+    });
+    render(<AgentChat isHr />);
+    ask("reject Ravi and who is on leave today");
+    expect(await screen.findByText("Recruitment + Leave and attendance · asked People")).toBeTruthy();
   });
 
   it("names the specialist and books a scheduling plan only after HR confirms it", async () => {

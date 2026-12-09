@@ -15,6 +15,13 @@ const SPECIALIST_LABELS = {
   time: "Leave and attendance", people: "People", payroll: "Payroll", documents: "Documents", recruitment: "Recruitment", general: "General"
 };
 
+/** "recruitment+time" when several specialists answered parts of one message; "asked …" names those consulted. */
+export function specialistLabel(specialist, consulted = []) {
+  const names = String(specialist || "general").split("+").map(name => SPECIALIST_LABELS[name] || name);
+  const asked = consulted.map(name => SPECIALIST_LABELS[name] || name);
+  return names.join(" + ") + (asked.length ? ` · asked ${asked.join(", ")}` : "");
+}
+
 /** An interview scheduling plan from the Recruitment specialist. Nothing is booked until HR confirms the plan. */
 function PlanCard({ plan, onChange }) {
   const [busy, setBusy] = useState(false);
@@ -319,7 +326,7 @@ function ChatHistory({ items, total, query, onQuery, activeId, loading, error, b
               <>
                 <button type="button" className="agent-history-open" aria-label={`Open chat ${item.title}`} aria-current={item.id === activeId ? "true" : undefined} disabled={busy} onClick={() => onOpen(item.id)}>
                   <span className="agent-history-title">{item.title}</span>
-                  <span className="metadata">{SPECIALIST_LABELS[item.specialist] || "General"} · {IST_TIME.format(new Date(item.updated_at))}</span>
+                  <span className="metadata">{specialistLabel(item.specialist)} · {IST_TIME.format(new Date(item.updated_at))}</span>
                 </button>
                 <span className="agent-history-tools">
                   <button type="button" className="icon-button" aria-label={`Rename ${item.title}`} title="Rename" onClick={() => startRename(item)}>✎</button>
@@ -410,7 +417,7 @@ export default function AgentChat({ isHr = false, floating = false, history = fa
         .then(plan => { plans[planId] = plan; }).catch(() => {})));
       if (generation !== chatGeneration.current) return;  // another chat was opened meanwhile
       setMessages(chat.messages.map(message => ({
-        role: message.role, content: message.content, specialist: message.specialist, actions: message.actions || [],
+        role: message.role, content: message.content, specialist: message.specialist, consulted: message.consulted || [], actions: message.actions || [],
         plans: (message.plan_ids || []).map(planId => plans[planId]).filter(Boolean)
       })));
       setConversationId(chat.id);
@@ -450,7 +457,7 @@ export default function AgentChat({ isHr = false, floating = false, history = fa
       setMessages(current => [
         ...current.map(item => (item.actions?.some(action => returned.has(action.id))
           ? { ...item, actions: item.actions.filter(action => !returned.has(action.id)) } : item)),
-        { role: "assistant", content: result.reply, actions: result.actions, plans: result.plans || [], mode: result.mode, specialist: result.specialist }
+        { role: "assistant", content: result.reply, actions: result.actions, plans: result.plans || [], mode: result.mode, specialist: result.specialist, consulted: result.consulted || [] }
       ]);
     } catch (err) {
       if (generation === chatGeneration.current) setError(err.message);
@@ -549,7 +556,7 @@ export default function AgentChat({ isHr = false, floating = false, history = fa
           {messages.map((item, index) => (
             <div key={index} className={`agent-message agent-message-${item.role}`}>
               {item.role === "assistant" && item.specialist && (
-                <span className="agent-specialist">{SPECIALIST_LABELS[item.specialist] || item.specialist}</span>
+                <span className="agent-specialist">{specialistLabel(item.specialist, item.consulted)}</span>
               )}
               <div className="agent-bubble">{item.role === "assistant" ? <AssistantText text={item.content} /> : item.content}</div>
               {item.actions?.map(action => <ActionCard key={action.id} action={action} onChange={updateAction} />)}

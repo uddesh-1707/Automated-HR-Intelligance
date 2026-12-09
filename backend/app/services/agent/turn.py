@@ -26,6 +26,8 @@ class Turn:
         self.proposals: list[dict] = []
         self.plans: list[dict] = []  # interview scheduling plans prepared in this reply (HR confirms them separately)
         self.tool_calls: list[dict] = []
+        self.consults = 0  # questions this specialist asked other specialists in this reply
+        self.consulted: list[str] = []  # which specialists answered them
 
     def tool(self, name: str) -> Tool:
         """A tool this specialist may use. The same refusal for "doesn't exist", "not yours" and "not this specialist's"."""
@@ -43,7 +45,8 @@ class Turn:
             if tool.uses_message:
                 if self.plans:
                     raise HTTPException(status_code=409, detail="One scheduling plan per reply: review the first one.")
-                args = {"instruction": (self.message or (args or {}).get("instruction") or "")[:1000]}
+                # The instruction is always the person's own message; the model may add only the other fields.
+                args = {**(args or {}), "instruction": (self.message or (args or {}).get("instruction") or "")[:1000]}
             result = tool.handler(self.db, self.user, actions.validate_args(tool, args or {}))
         except HTTPException as error:
             self.trace.step("tool", name, "error", started, str(error.detail))

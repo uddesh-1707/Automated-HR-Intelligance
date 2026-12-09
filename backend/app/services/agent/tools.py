@@ -9,14 +9,15 @@ Rules every tool follows:
   employee's own; identity and bank document details are never returned.
 """
 
-from datetime import date
+import re
+from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.database import Database
 
-from app.models import EMPLOYEES, LEAVE_REQUESTS, LEAVE_TYPES
+from app.models import DEPARTMENTS, EMPLOYEES, LEAVE_REQUESTS, LEAVE_TYPES
 from app.schemas.leave import LeaveApply, LeaveCancel, LeaveDecision
 from app.services import attendance as attendance_service
 from app.services import documents as documents_service
@@ -44,7 +45,15 @@ class MonthArgs(BaseModel):
 
 class SearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    query: str = Field(min_length=1, max_length=100, description="Name, email, employee code or designation.")
+    query: str | None = Field(default=None, min_length=1, max_length=100, description="Name, email, employee code or designation.")
+    department: str | None = Field(default=None, min_length=1, max_length=100,
+                                   description="Department name, e.g. Engineering: only people in that department.")
+
+
+class DateRangeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start_date: date = Field(description="First day, YYYY-MM-DD.")
+    end_date: date = Field(description="Last day, YYYY-MM-DD (at most 62 days after the first).")
 
 
 class ApplyLeaveArgs(BaseModel):
@@ -131,6 +140,17 @@ def on_leave_today(db: Database, user: dict, _args: NoArgs) -> dict:
                                        q=None, start=today, end=today, page=1, page_size=100)
     people = [_request_brief(item) for item in page.items if item.start_date <= today.isoformat() <= item.end_date]
     return {"date": today.isoformat(), "total": len(people), "requests": people}
+
+
+def on_leave_between(db: Database, user: dict, args: DateRangeArgs) -> dict:
+    """Approved leave overlapping a date range: who is away, so meetings and interviews can avoid them."""
+    if args.end_date < args.start_date or args.end_date - args.start_date > timedelta(days=62):
+        raise HTTPException(status_code=422, detail="Choose a range of at most 62 days, with the end after the start.")
+    page = leave_service.list_requests(db, user, status_filter="approved", employee_id=None, department_id=None,
+                                       q=None, start=args.start_date, end=args.end_date, page=1, page_size=100)
+    start, end = args.start_date.isoformat(), args.end_date.isoformat()
+    people = [_request_brief(item) for item in page.items if item.start_date <= end and item.end_date >= start]
+    return {"start_date": start, "end_date": end, "total": len(people), "requests": people}
 
 
 def apply_leave(db: Database, user: dict, args: ApplyLeaveArgs) -> dict:
@@ -251,8 +271,17 @@ def summarize_check_out(db: Database, user: dict, _args: NoArgs) -> str:
 # --- People (HR) ---------------------------------------------------------------------------------
 
 def search_people(db: Database, user: dict, args: SearchArgs) -> dict:
-    page = employee_service.list_employees(db, user, q=args.query, department_id=None, status_filter="all",
-                                           employment_type=None, page=1, page_size=10)
+    if not args.query and not args.department:
+        raise HTTPException(status_code=422, detail="Say who to look for: a name, a designation or a department.")
+    department_id = None
+    if args.department:
+        found = db[DEPARTMENTS].find_one({"name": {"$regex": re.escape(args.department.strip()), "$options": "i"}}, {"_id": 1})
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"No department called {args.department}.")
+        department_id = found["_id"]
+    page = employee_service.list_employees(db, user, q=args.query, department_id=department_id,
+                                           status_filter="current" if args.department else "all",
+                                           employment_type=None, page=1, page_size=25 if args.department else 10)
     return {"total": page.total, "people": [
         {"id": e.id, "code": e.employee_code, "name": e.full_name, "email": e.email, "designation": e.designation,
          "department": e.department_name, "manager": e.manager_name, "status": e.status,
@@ -297,6 +326,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [*RECRUITMENT_TOOLS,
     Tool("hr_pending_leave", "leave", "All pending leave requests across the company, each with who it waits for "
          "(HR managers and administrators).", LEAVE_HR, "read", NoArgs, hr_pending_leave),
     Tool("on_leave_today", "leave", "Employees on approved leave today.", LEAVE_HR, "read", NoArgs, on_leave_today),
+    Tool("on_leave_between", "leave", "Employees on approved leave at any time between two dates (at most 62 days), e.g. to "
+         "find who is away next week.", LEAVE_HR, "read", DateRangeArgs, on_leave_between),
     Tool("apply_leave", "leave", "Propose a leave application for the signed-in employee. The person must confirm it.", EMPLOYEE, "write",
          ApplyLeaveArgs, apply_leave, summarize_apply_leave),
     Tool("cancel_my_leave", "leave", "Propose cancelling one of the signed-in employee's own leave requests. Needs confirmation.", EMPLOYEE, "write",
@@ -312,7 +343,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [*RECRUITMENT_TOOLS,
          NoArgs, check_in, summarize_check_in),
     Tool("check_out", "attendance", "Propose checking the signed-in employee out for today. Needs confirmation.", EMPLOYEE, "write",
          NoArgs, check_out, summarize_check_out),
-    Tool("search_people", "people", "Search the employee directory (HR).", HR, "read", SearchArgs, search_people),
+    Tool("search_people", "people", "Search the employee directory (HR) by name, email, code or designation, and/or by "
+         "department (current employees only when a department is given).", HR, "read", SearchArgs, search_people),
     Tool("headcount", "people", "Headcount summary (HR).", HR, "read", NoArgs, headcount),
     Tool("my_documents", "documents", "The signed-in employee's current documents and expiry dates.", EMPLOYEE, "read", NoArgs, my_documents),
     Tool("my_payslips", "payroll", "The signed-in employee's recent finalized payslips (own only).", EMPLOYEE, "read", NoArgs, my_payslips),

@@ -547,7 +547,7 @@ class ScriptedLLM:
         self.calls: list[dict] = []
 
     def chat(self, messages, tools=None):
-        self.calls.append({"messages": messages, "tools": [t["function"]["name"] for t in tools or []], "schemas": tools or []})
+        self.calls.append({"messages": [dict(m) for m in messages], "tools": [t["function"]["name"] for t in tools or []], "schemas": tools or []})
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -615,7 +615,7 @@ def test_a_specialist_hands_a_request_it_does_not_own_to_the_right_one(client, a
                         _say("Press Confirm to reject Ravi Kumar.")])
     monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
     reply = _chat(client, admin_headers, "reject the one from ravi")  # keywords: leave
-    assert fake.calls[0]["tools"][-1] == "transfer_to_specialist"
+    assert "transfer_to_specialist" in fake.calls[0]["tools"]
     assert "decide_leave" in fake.calls[0]["tools"] and "set_application_stage" not in fake.calls[0]["tools"]
     # The second specialist gets its own tools and can't transfer again (one handoff per reply).
     assert "set_application_stage" in fake.calls[1]["tools"] and "transfer_to_specialist" not in fake.calls[1]["tools"]
@@ -627,7 +627,8 @@ def test_a_handoff_only_goes_to_a_specialist_the_person_may_use(client, employee
     fake = ScriptedLLM([_call("transfer_to_specialist", specialist="recruitment"), _say("I can help with your leave.")])
     monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
     reply = _chat(client, employee_headers, "cancel my leave")
-    enum = fake.calls[0]["schemas"][-1]["function"]["parameters"]["properties"]["specialist"]["enum"]
+    transfer = next(t for t in fake.calls[0]["schemas"] if t["function"]["name"] == "transfer_to_specialist")
+    enum = transfer["function"]["parameters"]["properties"]["specialist"]["enum"]
     assert "recruitment" not in enum and "time" not in enum  # not offered, and never to itself
     assert reply["specialist"] == "time" and "No transfer now" in fake.calls[1]["messages"][-1]["content"]
 
@@ -638,3 +639,140 @@ def test_a_fact_in_the_database_decides_before_the_model(client, recruiter_heade
     reply = _chat(client, recruiter_headers, f"reject {hiring['ravi']}")
     assert reply["specialist"] == "recruitment" and reply["routed_by"] == "rules"
     assert "set_application_stage" in fake.calls[0]["tools"]  # the first call is the specialist's, not the router's
+
+
+# --- Agents working together: one specialist asks another; one message split across specialists ----
+
+def _tools_of(call):
+    return set(call["tools"])
+
+
+def test_a_specialist_asks_others_for_facts_and_continues(client, admin_headers, hiring, monkeypatch):
+    # "schedule Ravi's interview with someone from engineering who isn't on leave next week": Recruitment needs who is
+    # away (Time) and who is in Engineering (People). It asks them, gets their answers, and carries on.
+    department = client.post("/api/v1/employees/departments", json={"name": "Engineering"}, headers=admin_headers).json()
+    client.post("/api/v1/employees", headers=admin_headers, json={"full_name": "Dev Patel", "email": "dev@example.com",
+                "date_of_joining": "2025-06-01", "department_id": department["id"]})
+    fake = ScriptedLLM([
+        _call("ask_specialist", specialist="time", question="Who is on leave from 2026-12-14 to 2026-12-18?"),
+        _call("on_leave_between", start_date="2026-12-14", end_date="2026-12-18"),
+        _say("Nobody is on approved leave that week."),
+        _call("ask_specialist", specialist="people", question="Who works in Engineering?"),
+        _call("search_people", department="Engineering"),
+        _say("Dev Patel works in Engineering."),
+        _say("Dev Patel is free next week: say \"schedule Ravi's interview with dev@example.com\" to prepare the plan."),
+    ])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, admin_headers, "schedule Ravi's interview with someone from engineering who isn't on leave next week")
+    assert reply["specialist"] == "recruitment" and reply["consulted"] == ["time", "people"]
+    assert "Dev Patel" in reply["reply"]
+    assert [c["name"] for c in reply["tool_calls"]] == ["on_leave_between", "search_people"]
+    # Recruitment may ask Time and People (never itself or General).
+    ask = next(t for t in fake.calls[0]["schemas"] if t["function"]["name"] == "ask_specialist")
+    assert set(ask["function"]["parameters"]["properties"]["specialist"]["enum"]) == {"time", "people", "payroll", "documents"}
+    # The asked specialist works with its own read-only tools, knows who is asking, and can't ask or hand on in turn.
+    time_call = fake.calls[1]
+    assert "on_leave_between" in _tools_of(time_call)
+    assert not _tools_of(time_call) & {"decide_leave", "apply_leave", "ask_specialist", "transfer_to_specialist", "set_application_stage"}
+    assert "Another specialist, Recruitment" in time_call["messages"][0]["content"]
+    # Its answer comes back to Recruitment as data.
+    assert "Nobody is on approved leave" in fake.calls[3]["messages"][-1]["content"]
+    assert "search_people" in _tools_of(fake.calls[4]) and "on_leave_between" not in _tools_of(fake.calls[4])
+
+
+def test_asking_other_specialists_is_limited_per_reply(client, admin_headers, hiring, monkeypatch):
+    question = {"specialist": "people", "question": "Who works in Sales?"}
+    fake = ScriptedLLM([_call("ask_specialist", **question), _say("Nobody yet."),
+                        _call("ask_specialist", **question), _say("Nobody yet."),
+                        _call("ask_specialist", **question),  # a third question is refused without running People
+                        _say("I couldn't find anyone.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, admin_headers, "find interviewers for Workflow Engineer from sales")
+    assert reply["consulted"] == ["people"] and len(fake.calls) == 6
+    assert "No more questions to other specialists" in fake.calls[5]["messages"][-1]["content"]
+
+
+def test_an_asked_specialist_has_only_what_the_person_may_see(client, recruiter_headers, hiring, monkeypatch):
+    # Recruiters have no leave access: asking Time can't get around it.
+    fake = ScriptedLLM([_call("ask_specialist", specialist="time", question="Who is on leave next week?"),
+                        _say("I can't see other people's leave."), _say("I can't check leave for you; ask an HR manager.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, recruiter_headers, "which interviewers are on leave next week for the Workflow Engineer interviews")
+    assert reply["consulted"] == ["time"] and "ask_specialist" in _tools_of(fake.calls[0])
+    assert not _tools_of(fake.calls[1]) & {"on_leave_between", "on_leave_today", "hr_pending_leave"}
+
+
+def test_one_message_with_two_requests_is_answered_by_two_specialists(client, admin_headers, hiring, llm_routing, db):
+    fake = llm_routing([
+        LLMResponse(content=json.dumps({"tasks": [{"specialist": "recruitment", "request": "reject Ravi Kumar"},
+                                                  {"specialist": "time", "request": "who is on leave today"}]}), tool_calls=[]),
+        _call("set_application_stage", application_id=hiring["ravi"], stage="rejected"), _say("Press Confirm to reject Ravi Kumar."),
+        _call("on_leave_today"), _say("Nobody is on leave today."),
+    ])
+    reply = _chat(client, admin_headers, "reject Ravi Kumar and tell me who is on leave today")
+    assert reply["specialist"] == "recruitment+time" and reply["specialists"] == ["recruitment", "time"]
+    assert reply["reply"] == "**Recruitment:** Press Confirm to reject Ravi Kumar.\n\n**Time:** Nobody is on leave today."
+    assert [a["tool"] for a in reply["actions"]] == ["set_application_stage"]
+    assert [c["name"] for c in reply["tool_calls"]] == ["set_application_stage", "on_leave_today"]
+    # Each specialist is told which part is theirs and runs with its own tools; none hands the message on.
+    assert "reject Ravi Kumar\n\n(This is one part" in fake.calls[1]["messages"][-1]["content"]
+    assert "on_leave_today" in _tools_of(fake.calls[3]) and "set_application_stage" not in _tools_of(fake.calls[3])
+    assert "transfer_to_specialist" not in _tools_of(fake.calls[1])
+    stored = db[AGENT_CONVERSATIONS].find_one({"_id": reply["conversation_id"]})
+    assert stored["messages"][-1]["specialist"] == "recruitment+time" and stored["domain"] == "leave"
+
+
+def test_split_requests_still_propose_one_change_per_reply(client, admin_headers, hiring, llm_routing, db):
+    llm_routing([
+        LLMResponse(content=json.dumps({"tasks": [{"specialist": "recruitment", "request": "reject Ravi Kumar"},
+                                                  {"specialist": "time", "request": "reject leave request X"}]}), tool_calls=[]),
+        _call("set_application_stage", application_id=hiring["ravi"], stage="rejected"), _say("Press Confirm to reject Ravi."),
+        _call("decide_leave", request_id="X", decision="reject", note="busy"), _say("Confirm the first change, then ask again."),
+    ])
+    reply = _chat(client, admin_headers, "reject Ravi Kumar and reject leave request X")
+    assert [a["tool"] for a in reply["actions"]] == ["set_application_stage"]
+    assert db[AGENT_ACTIONS].count_documents({}) == 1
+
+
+def test_the_new_read_tools_for_working_together(client, admin_headers, recruiter_headers, db):
+    from app.services.agent.tools import DateRangeArgs, SearchArgs, on_leave_between, search_people
+    from fastapi import HTTPException
+    admin = db["users"].find_one({"email": "admin@example.com"})
+    department = client.post("/api/v1/employees/departments", json={"name": "Engineering"}, headers=admin_headers).json()
+    for name, email, dept in (("Dev Patel", "dev@example.com", department["id"]), ("Sam Roy", "sam@example.com", None)):
+        client.post("/api/v1/employees", headers=admin_headers, json={"full_name": name, "email": email, "date_of_joining": "2025-06-01",
+                                                                      **({"department_id": dept} if dept else {})})
+    found = search_people(db, admin, SearchArgs(department="engineering"))
+    assert [p["name"] for p in found["people"]] == ["Dev Patel"]
+    with pytest.raises(HTTPException) as missing:
+        search_people(db, admin, SearchArgs(department="Astronomy"))
+    assert missing.value.status_code == 404
+    away = on_leave_between(db, admin, DateRangeArgs(start_date="2026-12-14", end_date="2026-12-18"))
+    assert away == {"start_date": "2026-12-14", "end_date": "2026-12-18", "total": 0, "requests": []}
+    with pytest.raises(HTTPException) as too_long:
+        on_leave_between(db, admin, DateRangeArgs(start_date="2026-01-01", end_date="2026-06-01"))
+    assert too_long.value.status_code == 422
+    assert "on_leave_between" in TOOLS and TOOLS["on_leave_between"].roles == frozenset({"admin", "hr_manager"})
+
+
+def test_the_interviewers_the_agents_found_go_into_the_plan(client, admin_headers, hiring, monkeypatch, db):
+    # The gap found in the live run: Recruitment asked who was away, then made a plan with the round's usual
+    # interviewers and said "with an Engineering interviewer". Now the chosen employees are passed and used.
+    from app.api.v1 import interview_workflow
+    monkeypatch.setattr(interview_workflow, "GoogleCalendar", lambda: AvailableCalendar())
+    configure_rounds(client, admin_headers, hiring["job_id"])
+    client.post("/api/v1/employees", headers=admin_headers,
+                json={"full_name": "Dev Patel", "email": "dev@example.com", "date_of_joining": "2025-06-01"})
+    message = "schedule Technical Interview 1 for Ravi Kumar with someone from engineering who isn't on leave next week"
+    fake = ScriptedLLM([
+        _call("prepare_interview_schedule", instruction="Schedule everyone tomorrow", interviewer_emails=["ghost@example.com"]),
+        _call("prepare_interview_schedule", instruction="Schedule everyone tomorrow", interviewer_emails=["DEV@example.com"]),
+        _say("Plan ready with Dev Patel."),
+    ])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, admin_headers, message)
+    # Someone who isn't a current employee is refused (no invitation from a model's guess).
+    assert "Not current employees in the directory: ghost@example.com" in fake.calls[1]["messages"][-1]["content"]
+    plan = db[INTERVIEW_PLANS].find_one({})
+    assert len(reply["plans"]) == 1 and plan["round"]["required_interviewers"] == ["dev@example.com"]
+    assert plan["instruction"] == message  # the plan still follows HR's own words, never the model's

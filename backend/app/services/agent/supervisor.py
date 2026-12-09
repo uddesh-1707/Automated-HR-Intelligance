@@ -11,6 +11,11 @@
    - **llm** (when an LLM is configured): tool calling; tool results are data, never instructions. Provider errors fall
      back to rules. A specialist that finds the request belongs elsewhere calls ``transfer_to_specialist`` and the
      supervisor hands the message over (once per reply, before any change was proposed) instead of refusing.
+4. **Agents working together** (LLM path):
+   - a specialist that needs facts from another area calls ``ask_specialist``: that specialist answers the question
+     with its own **read-only** tools (same person, same permissions) and the first one continues with the answer;
+   - a message asking for separate things in different areas comes back from the router as several tasks; each
+     specialist answers its part and the replies are joined. Still one proposed change per reply.
 
 Either way, reads run straight away and writes only become proposals the person confirms (``actions.confirm``).
 """
@@ -76,6 +81,9 @@ Use ONLY the tools provided. Rules:
   to press a button. Prefer short sentences or a short list; use a table only to compare several rows.
 - If the request belongs to another area, call transfer_to_specialist when it is offered instead of refusing;
   otherwise say what the person could ask instead.
+- If you need facts from another area to do the request (who is on leave, who works in a department, ...), call
+  ask_specialist when it is offered with one clear question, then continue with the answer. Don't ask for things
+  your own tools give you.
 - Stay on HR topics for this company. Be brief and friendly."""
 
 
@@ -133,6 +141,12 @@ def _tool_result(result) -> str:
 
 
 TRANSFER = "transfer_to_specialist"
+CONSULT = "ask_specialist"
+MAX_CONSULTS = 2  # per specialist reply; a consulted specialist can't consult or transfer in turn
+CONSULTED_NOTE = ("\nAnother specialist, {asker}, is asking you this question while handling the person's request. Answer "
+                  "it with facts from your tools, briefly. You can't make changes here.")
+PART_NOTE = ("{request}\n\n(This is one part of the person's message: \"{message}\". Answer only this part; other "
+             "specialists answer the rest.)")
 # The specialist's own name for the domain it answers when the router picked it (rules_time reads leave vs attendance).
 SPECIALIST_DOMAIN = {"time": "leave", "people": "people", "payroll": "payroll", "documents": "documents",
                      "recruitment": "recruitment", "general": "general"}
@@ -158,13 +172,59 @@ def _transfer_schema(options: list[Specialist]) -> dict:
     }}
 
 
+def _consult_schema(options: list[Specialist]) -> dict:
+    return {"type": "function", "function": {
+        "name": CONSULT,
+        "description": "Ask another specialist a question when you need facts from their area to do the person's request "
+                       "(for example who is on leave next week, or who works in Engineering). They answer with their own "
+                       "tools; you then continue. They can't make changes.",
+        "parameters": {"type": "object", "additionalProperties": False, "required": ["specialist", "question"], "properties": {
+            "specialist": {"type": "string", "enum": [spec.name for spec in options],
+                           "description": "; ".join(f"{spec.name}: {router.SCOPES.get(spec.name, spec.title)}" for spec in options)},
+            "question": {"type": "string", "description": "One clear question with any dates as YYYY-MM-DD."},
+        }},
+    }}
+
+
+def _consult(turn: Turn, client, asker: Specialist, arguments: str | None, options: list[Specialist]) -> dict:
+    """Run another specialist on a question with its read-only tools; its answer goes back to the asker as data."""
+    try:
+        data = json.loads(arguments or "{}")
+    except ValueError:
+        data = None
+    name = data.get("specialist") if isinstance(data, dict) else None
+    question = str(data.get("question") or "").strip()[:1000] if isinstance(data, dict) else ""
+    target = SPECIALISTS.get(name) if name in {spec.name for spec in options} else None
+    if target is None or not question:
+        return {"error": f"Ask one of: {', '.join(spec.name for spec in options)}, with a question."}
+    if turn.consults >= MAX_CONSULTS:
+        return {"error": "No more questions to other specialists in this reply. Answer with what you have."}
+    turn.consults += 1
+    started = _now()
+    reads = [tool for tool in target.tools(turn.user) if tool.kind == "read" and not tool.uses_message]
+    helper = Turn(turn.db, turn.user, turn.conversation_id, turn.trace, reads, turn.message)
+    helper.tool_calls = turn.tool_calls  # what the other specialist looked up is part of this reply
+    answer = answer_with_llm(helper, client, target, [], question, asked_by=asker)
+    turn.trace.step("agent", f"consult:{target.name}", "ok", started)
+    turn.consulted.append(target.name)
+    return {"specialist": target.name, "answer": answer if isinstance(answer, str) else ""}
+
+
 def answer_with_llm(turn: Turn, client, specialist: Specialist, history: list[dict], message: str,
-                    handoff: list[Specialist] | None = None) -> str | Handoff:
-    """The specialist's reply, or a ``Handoff`` when it says another specialist (one of ``handoff``) should answer."""
+                    handoff: list[Specialist] | None = None, consult: list[Specialist] | None = None,
+                    asked_by: Specialist | None = None) -> str | Handoff:
+    """The specialist's reply, or a ``Handoff`` when it says another specialist (one of ``handoff``) should answer.
+
+    ``consult``: specialists it may ask questions (``ask_specialist``). ``asked_by``: this run answers another
+    specialist's question rather than the person.
+    """
     leave_codes = ", ".join(f"{t.code} ({t.name})" for t in leave_service.list_types(turn.db) if t.active) or "none"
     system = SYSTEM_PROMPT.format(specialist=specialist.prompt, today=today_ist().isoformat(), leave_codes=leave_codes)
+    if asked_by is not None:
+        system += CONSULTED_NOTE.format(asker=asked_by.title)
     messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message}]
-    definitions = [tool.schema() for tool in turn.tools] + ([_transfer_schema(handoff)] if handoff else [])
+    definitions = ([tool.schema() for tool in turn.tools] + ([_transfer_schema(handoff)] if handoff else [])
+                   + ([_consult_schema(consult)] if consult else []))
     budget = MAX_TOOL_CALLS_PER_TURN
     for _ in range(MAX_LLM_ROUNDS):
         started = _now()
@@ -186,6 +246,10 @@ def answer_with_llm(turn: Turn, client, specialist: Specialist, history: list[di
                     return Handoff(target)
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": _tool_result(
                     {"error": "No transfer now. Answer the person yourself."})})
+                continue
+            if call.name == CONSULT and consult:
+                messages.append({"role": "tool", "tool_call_id": call.id,
+                                 "content": _tool_result(_consult(turn, client, specialist, call.arguments, consult))})
                 continue
             try:
                 arguments = json.loads(call.arguments or "{}")
@@ -239,30 +303,88 @@ def _answer_job_question(db: Database, user: dict, conversation: dict, waiting: 
             "mode": "rules", "actions": [action] if action else [], "plans": [], "tool_calls": []}
 
 
-def choose_domain(db: Database, user: dict, message: str, previous: str | None, history: list[dict], client=None,
-                  trace: store.RunTrace | None = None) -> tuple[str, str]:
-    """The domain that answers ``message`` and who decided it: ``"rules"`` (database facts or keywords) or ``"llm"``.
+def choose_tasks(db: Database, user: dict, message: str, previous: str | None, history: list[dict], client=None,
+                 trace: store.RunTrace | None = None) -> tuple[list[tuple[str, str]], str]:
+    """The parts of ``message`` as ``(domain, request)`` pairs, and who decided: ``"rules"`` or ``"llm"``.
 
     Facts in the database (an application ref, a candidate's name) decide first. Then the model, when one is given,
-    reads the conversation; an error or an unusable answer falls back to the keyword rules.
+    reads the conversation and may split a message that asks for separate things; an error or an unusable answer falls
+    back to the keyword rules. A single part always carries the whole message.
     """
     rules_domain = route(message, user, previous, db)
     if client is None or known_domain(message, user, db):
-        return rules_domain, "rules"
+        return [(rules_domain, message)], "rules"
     started = _now()
     try:
-        chosen = router.classify(client, user, message, history)
+        tasks = router.classify(client, user, message, history)
     except LLMProviderError as error:
         logger.warning("Assistant routing failed, using the keyword rules: %s", error)
         if trace:
             trace.step("llm", "route", "error", started, type(error).__name__)
-        return rules_domain, "rules"
+        return [(rules_domain, message)], "rules"
     if trace:
-        trace.step("llm", "route", "ok" if chosen else "unusable", started)
-    if not chosen:
-        return rules_domain, "rules"
+        trace.step("llm", "route", f"ok:{len(tasks)}" if tasks else "unusable", started)
+    if not tasks:
+        return [(rules_domain, message)], "rules"
     # Keep the rules' finer domain when they agree (the Time specialist answers leave and attendance).
-    return (rules_domain if DOMAIN_SPECIALIST.get(rules_domain) == chosen else SPECIALIST_DOMAIN[chosen]), "llm"
+    return [(rules_domain if DOMAIN_SPECIALIST.get(rules_domain) == name else SPECIALIST_DOMAIN[name], request)
+            for name, request in tasks], "llm"
+
+
+def choose_domain(db: Database, user: dict, message: str, previous: str | None, history: list[dict], client=None,
+                  trace: store.RunTrace | None = None) -> tuple[str, str]:
+    """The domain of the first part (the only one, for most messages) and who decided it."""
+    tasks, routed = choose_tasks(db, user, message, previous, history, client, trace)
+    return tasks[0][0], routed
+
+
+class _Shared:
+    """What every part of one reply adds to: one proposed change at most, the plans, the tool calls, who was asked."""
+
+    def __init__(self):
+        self.proposals: list[dict] = []
+        self.plans: list[dict] = []
+        self.tool_calls: list[dict] = []
+        self.consulted: list[str] = []
+
+    def turn(self, db: Database, user: dict, conversation_id: str, trace: store.RunTrace, specialist: Specialist, message: str) -> Turn:
+        turn = Turn(db, user, conversation_id, trace, specialist.tools(user), message)
+        turn.proposals, turn.plans, turn.tool_calls, turn.consulted = self.proposals, self.plans, self.tool_calls, self.consulted
+        return turn
+
+
+def _answer_part(db: Database, user: dict, conversation: dict, trace: store.RunTrace, client, history: list[dict],
+                 message: str, request: str, domain: str, shared: _Shared, alone: bool) -> tuple[str, Specialist, str, str]:
+    """One specialist's answer to one part: ``(domain, specialist, reply, mode)``. Guards read the whole message."""
+    specialist, refused = specialist_for(domain, user)
+    turn = shared.turn(db, user, conversation["_id"], trace, specialist, message)
+    proposed_before = len(shared.proposals)
+    reply, mode = None, "rules"
+    if client is not None and not refused:  # refused: the general assistant explains what the person can do, without the model
+        prompt = message if alone else PART_NOTE.format(request=request, message=message)
+        allowed = router.allowed(user)
+        try:
+            consult = [spec for spec in allowed if spec.name not in (specialist.name, "general")]
+            handoff = [spec for spec in allowed if spec.name != specialist.name] if alone else None
+            answer = answer_with_llm(turn, client, specialist, history, prompt, handoff=handoff, consult=consult)
+            if isinstance(answer, Handoff):  # the specialist says it belongs elsewhere: hand it over, once
+                specialist = SPECIALISTS[answer.specialist]
+                domain = SPECIALIST_DOMAIN[specialist.name]
+                turn = shared.turn(db, user, conversation["_id"], trace, specialist, message)
+                consult = [spec for spec in allowed if spec.name not in (specialist.name, "general")]
+                answer = answer_with_llm(turn, client, specialist, history, prompt, consult=consult)
+            reply, mode = answer, "llm"
+        except LLMProviderError as error:
+            logger.warning("Assistant LLM failed, answering with rules: %s", error)
+            trace.step("llm", "chat", "error", _now(), type(error).__name__)
+    if reply is None and len(shared.proposals) > proposed_before:  # the LLM failed after suggesting a change: keep it
+        reply = proposal_reply(shared.proposals[-1])
+    if reply is None:
+        try:
+            reply = specialist.rules(turn, request, domain)
+        except HTTPException as error:
+            reply = str(error.detail)
+    return domain, specialist, reply, mode
 
 
 def chat(db: Database, user: dict, message: str, conversation_id: str | None = None) -> dict:
@@ -276,7 +398,7 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
     greeting = bool(GREETING.match(message))
     trace = store.RunTrace(user, conversation["_id"])
     history = store.history_messages(conversation)
-    mode, model = "rules", None
+    model = None
 
     client = None
     if not greeting:
@@ -287,51 +409,39 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
             client = None
 
     if greeting:
-        domain, routed = "general", "rules"
+        tasks, routed = [("general", message)], "rules"
     else:
-        domain, routed = choose_domain(db, user, message, conversation.get("domain"), history,
-                                       client if settings.agent_llm_routing else None, trace)
-    specialist, refused = specialist_for(domain, user)
-    turn = Turn(db, user, conversation["_id"], trace, specialist.tools(user), message)
-    if refused:
-        client = None  # the general assistant explains what the person can do, without the model
+        tasks, routed = choose_tasks(db, user, message, conversation.get("domain"), history,
+                                     client if settings.agent_llm_routing else None, trace)
+    shared = _Shared()
+    parts = [_answer_part(db, user, conversation, trace, client, history, message, request, domain, shared, len(tasks) == 1)
+             for domain, request in tasks]
+    replies = [reply for _, _, reply, _ in parts]
 
-    reply = None
-    if client is not None:
-        try:
-            others = [spec for spec in router.allowed(user) if spec.name != specialist.name]
-            answer = answer_with_llm(turn, client, specialist, history, message, handoff=others)
-            if isinstance(answer, Handoff):  # the specialist says it belongs elsewhere: hand it over, once
-                earlier = turn.tool_calls
-                specialist = SPECIALISTS[answer.specialist]
-                domain = SPECIALIST_DOMAIN[specialist.name]
-                turn = Turn(db, user, conversation["_id"], trace, specialist.tools(user), message)
-                turn.tool_calls = earlier + turn.tool_calls
-                answer = answer_with_llm(turn, client, specialist, history, message)
-            reply = answer
-            mode = "llm"
-        except LLMProviderError as error:
-            logger.warning("Assistant LLM failed, answering with rules: %s", error)
-            trace.step("llm", "chat", "error", _now(), type(error).__name__)
-    if reply is None and turn.proposals:  # the LLM failed after suggesting a change: keep that suggestion
-        reply = proposal_reply(turn.proposals[0])
-    if reply is None:
-        try:
-            reply = specialist.rules(turn, message, domain)
-        except HTTPException as error:
-            reply = str(error.detail)
-
-    for index, proposal in enumerate(turn.proposals):
+    for index, proposal in enumerate(shared.proposals):
         if proposal["tool"] == job_interview.TOOL:  # a job draft: ask for what it's missing, one question at a time
-            reply, turn.proposals[index] = job_interview.begin(db, user, proposal)
+            text, shared.proposals[index] = job_interview.begin(db, user, proposal)
+            at = next((i for i, part in enumerate(parts) if part[1].name == "recruitment"), 0)
+            replies[at] = text
             break
 
-    action_ids = [p["id"] for p in turn.proposals]
+    if len(parts) == 1:
+        reply = replies[0]
+    else:  # several specialists answered parts of the message: one reply, each part under its specialist
+        reply = "\n\n".join(f"**{spec.title}:** {text}" for (_, spec, _, _), text in zip(parts, replies))
+    domain = parts[-1][0]  # follow-ups continue with the last part's area
+    names = list(dict.fromkeys(spec.name for _, spec, _, _ in parts))
+    label = "+".join(names)
+    mode = "llm" if any(part[3] == "llm" for part in parts) else "rules"
+    consulted = list(dict.fromkeys(shared.consulted))
+
+    action_ids = [p["id"] for p in shared.proposals]
     store.append_turn(db, conversation["_id"], domain, [
         {"role": "user", "content": message},
-        {"role": "assistant", "content": reply, "action_ids": action_ids, "run_id": trace.id, "specialist": specialist.name,
-         "plan_ids": [plan["plan_id"] for plan in turn.plans]},
-    ], specialist=specialist.name)
-    trace.save(db, domain=domain, specialist=specialist.name, mode=mode, model=model)
-    return {"conversation_id": conversation["_id"], "reply": reply, "domain": domain, "specialist": specialist.name, "mode": mode,
-            "routed_by": routed, "actions": turn.proposals, "plans": turn.plans, "tool_calls": turn.tool_calls}
+        {"role": "assistant", "content": reply, "action_ids": action_ids, "run_id": trace.id, "specialist": label,
+         "consulted": consulted, "plan_ids": [plan["plan_id"] for plan in shared.plans]},
+    ], specialist=names[-1])
+    trace.save(db, domain=domain, specialist=label, mode=mode, model=model)
+    return {"conversation_id": conversation["_id"], "reply": reply, "domain": domain, "specialist": label,
+            "specialists": names, "consulted": consulted, "mode": mode, "routed_by": routed,
+            "actions": shared.proposals, "plans": shared.plans, "tool_calls": shared.tool_calls}

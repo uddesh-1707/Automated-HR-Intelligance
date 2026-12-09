@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.json_schema import SkipJsonSchema
 from pymongo.database import Database
 
-from app.models import APPLICATIONS, CANDIDATES, JOBS
+from app.models import APPLICATIONS, CANDIDATES, EMPLOYEES, JOBS
 from app.services import agent_tools, job_suggestions, recruitment_agent, screening
 from app.services.agent.base import HR, Tool
 from app.services.attendance import IST
@@ -70,6 +70,11 @@ class ScheduleArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     instruction: str = Field(min_length=5, max_length=1000,
                              description="HR's scheduling request in their own words, e.g. 'Schedule Round 1 for the Backend Engineer candidates next week'.")
+    interviewer_emails: list[str] | None = Field(
+        default=None, min_length=1, max_length=5,
+        description="Only when HR asked for particular interviewers or a kind of interviewer (\"someone from Engineering who "
+                    "isn't on leave\"): the work emails of the employees to use instead of the round's configured "
+                    "interviewers. Find them first: ask People (department) and Time (who is on leave).")
 
 
 class StageArgs(BaseModel):
@@ -269,9 +274,22 @@ def resume_evidence(db: Database, user: dict, args: EvidenceArgs) -> dict:
     return _ok(recruitment_agent._semantic_search(db, job["_id"], args.query, args.limit))
 
 
+def _directory_interviewers(db: Database, emails: list[str]) -> list[str]:
+    """Interviewers named by the assistant must be current employees: a model's guess never becomes an invitation."""
+    wanted = list(dict.fromkeys(email.strip().lower() for email in emails if email and email.strip()))
+    found = {row["email"].lower() for row in db[EMPLOYEES].find(
+        {"email": {"$in": wanted}, "status": {"$in": ["active", "on_notice"]}}, {"email": 1})}
+    missing = [email for email in wanted if email not in found]
+    if missing:
+        raise HTTPException(status_code=422, detail=f"Not current employees in the directory: {', '.join(missing)}. "
+                                                    "Choose interviewers from the directory.")
+    return wanted
+
+
 def prepare_interview_schedule(db: Database, user: dict, args: ScheduleArgs) -> dict:
     """Saves a scheduling plan for HR to confirm; books nothing."""
-    result = recruitment_agent._schedule_plan(db, {}, user, args.instruction, None, None)
+    interviewers = _directory_interviewers(db, args.interviewer_emails) if args.interviewer_emails else None
+    result = recruitment_agent._schedule_plan(db, {}, user, args.instruction, None, None, interviewers=interviewers)
     if result.get("status") == "clarification_required":
         raise HTTPException(status_code=422, detail=result["clarifying_question"])
     return _ok(result)
@@ -495,7 +513,8 @@ RECRUITMENT_TOOLS = [
     Tool("resume_evidence", "recruitment", "Search resumes for a job by meaning (needs embeddings and Pinecone).",
          HR, "read", EvidenceArgs, resume_evidence),
     Tool("prepare_interview_schedule", "recruitment", "Prepare an interview scheduling plan from HR's request. Books nothing: "
-         "HR reviews the plan and presses Confirm plan and book. Uses HR's own message.", HR, "read", ScheduleArgs,
+         "HR reviews the plan and presses Confirm plan and book. Uses HR's own message. Interviewers on approved leave "
+         "are never given a slot. Pass interviewer_emails only for interviewers HR asked for.", HR, "read", ScheduleArgs,
          prepare_interview_schedule, uses_message=True),
     Tool("set_application_stage", "recruitment", "Propose moving one application to another stage. Needs confirmation. "
          "Candidates reach the interview stage by booking an interview instead.", HR, "write", StageArgs, set_application_stage, summarize_stage, guard=guard_stage),

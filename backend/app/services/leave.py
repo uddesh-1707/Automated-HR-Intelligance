@@ -789,3 +789,30 @@ def _delegate_query(me: dict) -> dict:
     if me.get("department_id"):
         near.append({"department_id": me["department_id"]})
     return {"$or": near, "_id": {"$ne": me["_id"]}, "status": {"$in": list(CURRENT_STATUSES)}, "user_id": {"$nin": [None, ""]}}
+
+
+def approved_leave_dates(db: Database, emails: list[str], start: date, end: date) -> set[str]:
+    """ISO dates between ``start`` and ``end`` on which any of these people (by work email) has approved leave.
+
+    Half days count as away (an interview can't be fitted around them safely). Uses each request's ``covered`` snapshot;
+    requests from before it existed use their whole date range.
+    """
+    wanted = [email.strip().lower() for email in emails if email and "@" in email]
+    if not wanted:
+        return set()
+    ids = [row["_id"] for row in db[EMPLOYEES].find({"email": {"$in": wanted}}, {"_id": 1})]
+    if not ids:
+        return set()
+    first, last = start.isoformat(), end.isoformat()
+    days: set[str] = set()
+    for request in db[LEAVE_REQUESTS].find({"employee_id": {"$in": ids}, "status": "approved",
+                                            "start_date": {"$lte": last}, "end_date": {"$gte": first}},
+                                           {"covered": 1, "start_date": 1, "end_date": 1}):
+        covered = [item["date"] for item in request.get("covered") or [] if item.get("date")]
+        if not covered:
+            day, stop = date.fromisoformat(request["start_date"]), date.fromisoformat(request["end_date"])
+            while day <= stop:
+                covered.append(day.isoformat())
+                day += timedelta(days=1)
+        days.update(d for d in covered if first <= d <= last)
+    return days
