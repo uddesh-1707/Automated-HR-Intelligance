@@ -41,8 +41,8 @@ describe("ResetPasswordPage", () => {
     expect(mocks.logout).not.toHaveBeenCalled();  // nobody was signed in here
   });
 
-  it("signs this browser out after the change when someone was signed in", async () => {
-    mocks.user = { id: "u-1", role: "employee" };
+  it("signs this browser out after the change when the reset account was signed in", async () => {
+    mocks.user = { id: "u-1", role: "employee", email: "Asha@Example.com" };
     mocks.apiRequest.mockImplementation((path, options) => (path === "/auth/password-reset"
       ? Promise.resolve({ message: "ok" }) : Promise.resolve({ email: "asha@example.com", expires_at: "2026-12-10T07:00:00Z" })));
     renderAt("/reset-password?token=abc");
@@ -50,6 +50,17 @@ describe("ResetPasswordPage", () => {
     fill("a-new-password-12", "a-new-password-12");
     await screen.findByText(/Your password has been changed/);
     expect(mocks.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps someone else signed in (an admin opening the employee's link)", async () => {
+    mocks.user = { id: "u-admin", role: "admin", email: "admin@example.com" };
+    mocks.apiRequest.mockImplementation(path => (path === "/auth/password-reset"
+      ? Promise.resolve({ message: "ok" }) : Promise.resolve({ email: "asha@example.com", expires_at: "2026-12-10T07:00:00Z" })));
+    renderAt("/reset-password?token=abc");
+    await screen.findByText("asha@example.com");
+    fill("a-new-password-12", "a-new-password-12");
+    await screen.findByText(/Your password has been changed/);
+    expect(mocks.logout).not.toHaveBeenCalled();  // only the reset account's sessions ended
   });
 
   it("explains a used or expired link, and a link without its code", async () => {

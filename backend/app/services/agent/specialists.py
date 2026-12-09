@@ -10,7 +10,7 @@ rules handler that answers its common questions without an LLM. A turn runs with
 | people       | people                 | everyone (HR search; employees are told to use their profile) |
 | payroll      | payroll                | everyone (own payslips; HR is pointed to the Payroll page) |
 | documents    | documents              | everyone            |
-| recruitment  | recruitment            | admin, recruiter    |
+| recruitment  | recruitment            | admin, hr_manager, recruiter |
 | general      | every tool you may use | everyone (greetings, notifications, unrouted questions) |
 """
 

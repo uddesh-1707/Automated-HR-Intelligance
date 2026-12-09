@@ -96,7 +96,7 @@ async def notification_stream(websocket: WebSocket, db: MongoDatabase) -> None:
                     await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Account deactivated")
                     break
                 if not session_is_current(payload, current):
-                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Password changed")
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session ended")
                     break
                 next_check = now + RECHECK_SECONDS
             getter = asyncio.create_task(queue.get())

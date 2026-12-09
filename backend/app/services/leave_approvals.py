@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import HTTPException
 from pymongo.database import Database
 
-from app.models import AUDIT_LOGS, EMPLOYEES, LEAVE_DELEGATIONS, SETTINGS, USERS, new_id
+from app.models import AUDIT_LOGS, EMPLOYEES, LEAVE_DELEGATIONS, LEAVE_REQUESTS, SETTINGS, USERS, new_id
 from app.security import can_manage_leave
 from app.services import notifications
 
@@ -61,9 +61,34 @@ def update_settings(db: Database, escalation_days: int, user: dict) -> dict:
     before = get_settings(db)
     db[SETTINGS].update_one({"_id": SETTINGS_ID}, {"$set": {"escalation_days": escalation_days, "updated_at": _now(),
                                                            "updated_by": user["_id"]}}, upsert=True)
+    rescheduled = _reschedule_pending(db, escalation_days)
     db[AUDIT_LOGS].insert_one({"event": "leave_settings_updated", "user_id": user["_id"], "before": before,
-                               "after": {"escalation_days": escalation_days}, "created_at": _now()})
+                               "after": {"escalation_days": escalation_days}, "rescheduled_requests": rescheduled,
+                               "created_at": _now()})
     return get_settings(db)
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _reschedule_pending(db: Database, days: int) -> int:
+    """Apply a new escalation time to requests already waiting at a manager level: due ``days`` after the level
+    started (so a level that has already waited longer moves on at the next run), or never when ``days`` is 0.
+    HR levels never have a due date."""
+    now, changed = _now(), 0
+    # A rare admin action over the requests waiting at a manager level: one conditional update each (a request
+    # decided or moved on meanwhile is left alone).
+    for request in list(db[LEAVE_REQUESTS].find({"status": "pending", "current_level": {"$in": ["manager", "skip_manager"]}},
+                                                {"current_step": 1, "approval_steps": 1})):
+        index, steps = request.get("current_step"), request.get("approval_steps") or []
+        if index is None or index >= len(steps):
+            continue
+        due = _aware(steps[index].get("entered_at") or now) + timedelta(days=days) if days > 0 else None
+        changed += db[LEAVE_REQUESTS].update_one(
+            {"_id": request["_id"], "status": "pending", "current_step": index},
+            {"$set": {f"approval_steps.{index}.due_at": due, "current_due_at": due}}).modified_count
+    return changed
 
 
 def chain_for(leave_type: dict) -> list[str]:
@@ -202,11 +227,20 @@ def _employee_name(db: Database, employee_id: str | None) -> str:
     return (found or {}).get("full_name", "Unknown employee")
 
 
-def delegation_read(db: Database, item: dict, today: str) -> dict:
+def _names(db: Database, employee_ids: set[str]) -> dict[str, str]:
+    return {e["_id"]: e.get("full_name", "Unknown employee")
+            for e in db[EMPLOYEES].find({"_id": {"$in": list(employee_ids)}}, {"full_name": 1})}
+
+
+def delegation_read(db: Database, item: dict, today: str, names: dict[str, str] | None = None) -> dict:
+    """One delegation for display. Lists pass ``names`` (one batched lookup) instead of a query per row."""
+    if names is None:
+        names = _names(db, {item["delegator_employee_id"], item["delegate_employee_id"]})
     status = ("revoked" if item.get("revoked_at") else "ended" if item["end_date"] < today
               else "scheduled" if item["start_date"] > today else "active")
-    return {"id": item["_id"], "delegator": {"id": item["delegator_employee_id"], "name": _employee_name(db, item["delegator_employee_id"])},
-            "delegate": {"id": item["delegate_employee_id"], "name": _employee_name(db, item["delegate_employee_id"])},
+    return {"id": item["_id"],
+            "delegator": {"id": item["delegator_employee_id"], "name": names.get(item["delegator_employee_id"], "Unknown employee")},
+            "delegate": {"id": item["delegate_employee_id"], "name": names.get(item["delegate_employee_id"], "Unknown employee")},
             "start_date": item["start_date"], "end_date": item["end_date"], "note": item.get("note"), "status": status,
             "created_at": item["created_at"]}
 
@@ -261,7 +295,9 @@ def list_delegations(db: Database, today: str, employee_id: str | None = None) -
     query: dict = {"revoked_at": None, "end_date": {"$gte": today}}
     if employee_id:
         query["$or"] = [{"delegator_employee_id": employee_id}, {"delegate_employee_id": employee_id}]
-    return [delegation_read(db, item, today) for item in db[LEAVE_DELEGATIONS].find(query).sort("start_date", 1).limit(200)]
+    items = list(db[LEAVE_DELEGATIONS].find(query).sort("start_date", 1).limit(200))
+    names = _names(db, {i[key] for i in items for key in ("delegator_employee_id", "delegate_employee_id")})
+    return [delegation_read(db, item, today, names) for item in items]
 
 
 # --- Describing the chain ------------------------------------------------------------------------

@@ -146,3 +146,42 @@ def test_tokens_issued_before_session_versions_keep_working_until_a_reset(client
     legacy = jwt.encode({"sub": user["_id"], "role": "employee", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
                         settings.jwt_secret_key, algorithm="HS256")
     assert client.get("/api/v1/me/profile", headers={"Authorization": f"Bearer {legacy}"}).status_code == 200
+
+
+def _race_new_link_then(db, asha, after):
+    """hash_password runs after the link is marked used: create a newer link there (an admin pressing Reset at that
+    moment), then do ``after`` (fail or deactivate)."""
+    real_hash = password_resets.hash_password
+    admin = db[USERS].find_one({"_id": "admin-id"})
+
+    def racing(password):
+        password_resets.create_reset(db, asha["id"], admin)
+        return after(password, real_hash)
+    return racing
+
+
+def test_a_failed_change_while_a_newer_link_was_made_reports_the_real_error(client, admin_headers, asha, db, monkeypatch):
+    first = _token(client.post(f"/api/v1/employees/{asha['id']}/password-reset", headers=admin_headers).json())
+
+    def fail(_password, _real):
+        raise password_resets.PyMongoError("database went away")
+    monkeypatch.setattr(password_resets, "hash_password", _race_new_link_then(db, asha, fail))
+    with pytest.raises(password_resets.PyMongoError) as caught:
+        password_resets.complete_reset(db, first, NEW)
+    assert type(caught.value) is password_resets.PyMongoError  # not a DuplicateKeyError from undoing it
+    statuses = {r["token_hash"] == password_resets._hash(first): password_resets.reset_status(r) for r in db[PASSWORD_RESETS].find()}
+    assert statuses == {True: "replaced", False: "pending"}  # the newer link is the one that works
+    assert db[PASSWORD_RESETS].count_documents({"open": True}) == 1
+
+
+def test_a_deactivation_during_the_change_closes_the_link_even_with_a_newer_one(client, admin_headers, asha, db, monkeypatch):
+    first = _token(client.post(f"/api/v1/employees/{asha['id']}/password-reset", headers=admin_headers).json())
+
+    def deactivate(password, real):
+        db[USERS].update_one({"email": "asha@example.com"}, {"$set": {"disabled": True}})
+        return real(password)
+    monkeypatch.setattr(password_resets, "hash_password", _race_new_link_then(db, asha, deactivate))
+    response = client.post(RESET, json={"token": first, "password": NEW})
+    assert response.status_code == 409 and "deactivated" in response.json()["detail"]
+    old = db[PASSWORD_RESETS].find_one({"token_hash": password_resets._hash(first)})
+    assert password_resets.reset_status(old) == "cancelled" and old["used_at"] is None and "open" not in old

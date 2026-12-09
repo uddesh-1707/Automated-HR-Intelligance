@@ -37,8 +37,10 @@ export default function ResetPasswordPage() {
     setBusy(true);
     try {
       await apiRequest("/auth/password-reset", { method: "POST", body: { token, password: form.password } });
-      // Every session was signed out, this browser's too if it was signed in: drop it so "Sign in" shows the form.
-      if (auth?.user) auth.logout();
+      // Every session of the reset account was signed out: if this browser is signed in as that account, drop it so
+      // "Sign in" shows the form. Anyone else signed in here (an admin testing the link) stays signed in.
+      const resetEmail = (account?.email || "").trim().toLowerCase();
+      if (auth?.user && resetEmail && (auth.user.email || "").trim().toLowerCase() === resetEmail) auth.logout();
       setDone(true);
     } catch (err) {
       setError(err.message);

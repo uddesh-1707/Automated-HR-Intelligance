@@ -245,6 +245,19 @@ def _viewer_delegators(db: Database, viewer: dict, today: str) -> list[str]:
     return chain.active_delegators(db, own, today)
 
 
+def _involved(request: dict, viewer: dict, delegators: list[str]) -> bool:
+    """Whether the viewer may see a request they don't own: HR managers and administrators, an approver at any of its
+    levels (skipped ones included, e.g. a manager who has left), or someone handling such an approver's approvals.
+    Everyone else is told it doesn't exist, so its status and approvers stay private."""
+    if can_manage_leave(viewer):
+        return True
+    mine = viewer.get("employee_id") if viewer.get("role") == "employee" else None
+    if not mine:
+        return False
+    approvers = {step.get("approver_employee_id") for step in request.get("approval_steps") or []} - {None}
+    return mine in approvers or bool(approvers & set(delegators))
+
+
 def _ensure_chain(db: Database, request: dict) -> dict:
     """Requests applied for before approval chains existed get one the first time they are seen pending."""
     if request.get("status") != "pending" or request.get("approval_steps"):
@@ -307,8 +320,14 @@ def _serialize(db: Database, requests: list[dict], viewer: dict) -> list[LeaveRe
 
 
 def request_view(db: Database, request_id: str, viewer: dict) -> LeaveRequestRead:
-    """One request as the viewer sees it (who it waits for, whether they can decide). Used by the assistant."""
-    return _serialize(db, [_request_or_404(db, request_id)], viewer)[0]
+    """One request as the viewer sees it (who it waits for, whether they can decide). Used by the assistant.
+    404 for a request that is neither the viewer's own nor one they are involved in."""
+    request = _ensure_chain(db, _request_or_404(db, request_id))
+    employee = db[EMPLOYEES].find_one({"_id": request["employee_id"]})
+    if not _is_own_request(request, viewer, employee) and not _involved(
+            request, viewer, _viewer_delegators(db, viewer, today_ist().isoformat())):
+        raise HTTPException(status_code=404, detail="Leave request not found.")
+    return _serialize(db, [request], viewer)[0]
 
 
 def _request_or_404(db: Database, request_id: str) -> dict:
@@ -493,12 +512,14 @@ def decide(db: Database, request_id: str, data: LeaveDecision, user: dict) -> Le
     own = _is_own_request(request, user, employee)
     if own:
         raise HTTPException(status_code=403, detail="You can't decide on your own leave request.")
+    delegators = _viewer_delegators(db, user, today_ist().isoformat())
+    if not _involved(request, user, delegators):  # before any status or approver is revealed
+        raise HTTPException(status_code=404, detail="Leave request not found.")
     if request["status"] == "rejected" and data.decision == "approve" and can_manage_leave(user):
         return _overturn_rejection(db, request, employee, data, user)
     if request["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"This request is already {request['status']}.")
-    today = today_ist().isoformat()
-    how, behalf = chain.authority(request, user, own, _viewer_delegators(db, user, today))
+    how, behalf = chain.authority(request, user, own, delegators)
     waiting = _serialize(db, [request], user)[0].waiting_for
     if how is None:
         raise HTTPException(status_code=403, detail=f"This request is waiting for {waiting}. Only they (or someone they "
@@ -720,7 +741,9 @@ def list_requests(
         query.update(status="pending", current_level="hr")
     elif status_filter:
         query["status"] = status_filter
-    order = [("start_date", 1), ("_id", 1)] if status_filter == "pending" else [("start_date", -1), ("_id", 1)]
+    # Queues of pending requests (the HR queue too) show the soonest leave first; history shows the latest first.
+    soonest_first = waiting_for_hr or status_filter == "pending"
+    order = [("start_date", 1), ("_id", 1)] if soonest_first else [("start_date", -1), ("_id", 1)]
     return _page(db, query, order, viewer, page, page_size, counts)
 
 
@@ -737,6 +760,10 @@ def delegate_my_approvals(db: Database, user: dict, data: LeaveDelegationCreate)
         raise HTTPException(status_code=403, detail="You can only hand over your own approvals.")
     if not db[EMPLOYEES].count_documents({"manager_id": me["_id"], "status": {"$in": list(CURRENT_STATUSES)}}, limit=1):
         raise HTTPException(status_code=422, detail="Nobody reports to you, so you have no leave approvals to hand over.")
+    # The same colleagues the screen offers, checked here too: the API must not hand a team's leave to anyone at all.
+    if not db[EMPLOYEES].count_documents({**_delegate_query(me), "_id": data.delegate_employee_id}, limit=1):
+        raise HTTPException(status_code=422, detail="Choose a colleague close to your team: your manager, a peer, "
+                                                    "someone in your team or in your department.")
     return chain.create_delegation(db, user, me["_id"], data.delegate_employee_id, data.start_date, data.end_date,
                                    data.note, today_ist())
 
@@ -750,13 +777,15 @@ def delegate_candidates(db: Database, user: dict) -> list[dict]:
     """Who a manager can hand approvals to: their own manager, peers, direct reports and department colleagues who
     can sign in. Not the whole directory (least privilege)."""
     me = own_employee_record(db, user)
+    rows = db[EMPLOYEES].find(_delegate_query(me), {"full_name": 1}).sort("full_name", 1).limit(200)
+    return [{"id": row["_id"], "name": row.get("full_name", "Unknown employee")} for row in rows]
+
+
+def _delegate_query(me: dict) -> dict:
+    """Current colleagues near ``me`` who can sign in: their manager, peers, direct reports and department."""
     near = [{"manager_id": me["_id"]}]
     if me.get("manager_id"):
         near += [{"_id": me["manager_id"]}, {"manager_id": me["manager_id"]}]
     if me.get("department_id"):
         near.append({"department_id": me["department_id"]})
-    rows = db[EMPLOYEES].find(
-        {"$or": near, "_id": {"$ne": me["_id"]}, "status": {"$in": list(CURRENT_STATUSES)}, "user_id": {"$nin": [None, ""]}},
-        {"full_name": 1},
-    ).sort("full_name", 1).limit(200)
-    return [{"id": row["_id"], "name": row.get("full_name", "Unknown employee")} for row in rows]
+    return {"$or": near, "_id": {"$ne": me["_id"]}, "status": {"$in": list(CURRENT_STATUSES)}, "user_id": {"$nin": [None, ""]}}
