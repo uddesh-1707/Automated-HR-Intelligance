@@ -224,6 +224,7 @@ HR_COMMON = [
     ("move application {app} to screening", "recruitment", "set_application_stage"),
     ("reject application {app}", "recruitment", "set_application_stage"),
     ("reject {app}", "recruitment", "set_application_stage"),  # the ref is an application, not a leave request
+    ("reject Ravi Kumar", "recruitment", "search_applications"),  # a name, not leave: look the candidate up, then propose
     ("mark candidate {app} as offer", "recruitment", "set_application_stage"),
     ("move candidate {app} to hired", "recruitment", "set_application_stage"),
     ("move application {app}", "recruitment", None),  # no stage: ask

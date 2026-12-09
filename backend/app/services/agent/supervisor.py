@@ -1,13 +1,16 @@
 """Supervisor: route a message to a specialist, and let that specialist answer it.
 
-1. ``route`` picks a domain from keywords before any reason ("because ...", "due to ..."); follow-ups keep the
-   conversation's domain.
+1. **Understanding the request.** With an LLM configured, ``router.classify`` asks the model which specialist should
+   answer, from the recent conversation (so "reject him" after a list of candidates means Recruitment). Without one,
+   or when its answer is unusable, ``route`` picks a domain from keywords before any reason ("because ...",
+   "due to ..."); follow-ups keep the conversation's domain.
 2. ``specialists.specialist_for`` maps the domain to a specialist the person may use (otherwise the general assistant
    explains what it can do).
 3. The specialist answers with **only its own tools**:
    - **rules** (always available, no LLM): ``rules.py`` handles the common questions and actions;
    - **llm** (when an LLM is configured): tool calling; tool results are data, never instructions. Provider errors fall
-     back to rules.
+     back to rules. A specialist that finds the request belongs elsewhere calls ``transfer_to_specialist`` and the
+     supervisor hands the message over (once per reply, before any change was proposed) instead of refusing.
 
 Either way, reads run straight away and writes only become proposals the person confirms (``actions.confirm``).
 """
@@ -21,11 +24,12 @@ from fastapi import HTTPException
 from pymongo.database import Database
 
 from app.services import leave as leave_service
-from app.services.agent import job_interview, store
-from app.models import APPLICATIONS
+from app.core.config import settings
+from app.services.agent import job_interview, router, store
+from app.models import APPLICATIONS, CANDIDATES
 from app.services.agent.base import HR_ROLES
-from app.services.agent.rules import APPLICATION_ID, help_text, parse_dates, proposal_reply, split_reason  # noqa: F401 (parse_dates is part of this module's API)
-from app.services.agent.specialists import Specialist, specialist_for
+from app.services.agent.rules import APPLICATION_ID, help_text, rejected_candidate_name, parse_dates, proposal_reply, split_reason  # noqa: F401 (parse_dates is part of this module's API)
+from app.services.agent.specialists import DOMAIN_SPECIALIST, SPECIALISTS, Specialist, specialist_for
 from app.services.agent.turn import Turn
 from app.services.attendance import today_ist
 from app.services.llm import LLMConfigError, LLMNotConfigured, LLMProviderError, get_llm_client
@@ -70,7 +74,8 @@ Use ONLY the tools provided. Rules:
   Use ids only inside tool calls.
 - When the person can't do something themselves, say who can (leave results give waiting_for) instead of telling them
   to press a button. Prefer short sentences or a short list; use a table only to compare several rows.
-- If a question belongs to another area, say what the person could ask instead.
+- If the request belongs to another area, call transfer_to_specialist when it is offered instead of refusing;
+  otherwise say what the person could ask instead.
 - Stay on HR topics for this company. Be brief and friendly."""
 
 
@@ -78,12 +83,27 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def route(message: str, user: dict, previous: str | None = None, db: Database | None = None) -> str:
-    head, _ = split_reason(message)  # words in a reason ("because he was late") don't decide the topic
+def known_domain(message: str, user: dict, db: Database | None) -> str | None:
+    """A domain settled by a fact in the database, not by wording: it decides before the keyword rules or the model."""
+    if db is None or user.get("role") not in HR_ROLES:
+        return None
+    head, _ = split_reason(message)
     # "reject <ref>" means a candidate when the reference is an application (leave requests use the same id format).
     reference = APPLICATION_ID.search(head)
-    if db is not None and reference and user.get("role") in HR_ROLES and db[APPLICATIONS].find_one({"_id": reference.group(0)}, {"_id": 1}):
+    if reference:
+        return "recruitment" if db[APPLICATIONS].find_one({"_id": reference.group(0)}, {"_id": 1}) else None
+    # "reject <candidate name>": "reject" alone would send it to leave. Only a name that is a candidate counts.
+    name = rejected_candidate_name(head)
+    if name and db[CANDIDATES].find_one({"name": {"$regex": re.escape(name), "$options": "i"}}, {"_id": 1}):
         return "recruitment"
+    return None
+
+
+def route(message: str, user: dict, previous: str | None = None, db: Database | None = None) -> str:
+    head, _ = split_reason(message)  # words in a reason ("because he was late") don't decide the topic
+    known = known_domain(message, user, db)
+    if known:
+        return known
     hr = user.get("role") in HR_ROLES
     recruitment_word = False
     for domain, pattern in DOMAIN_PATTERNS:
@@ -112,11 +132,39 @@ def _tool_result(result) -> str:
     return text if len(text) <= MAX_RESULT_CHARS else text[:MAX_RESULT_CHARS] + "…(truncated)"
 
 
-def answer_with_llm(turn: Turn, client, specialist: Specialist, history: list[dict], message: str) -> str:
+TRANSFER = "transfer_to_specialist"
+# The specialist's own name for the domain it answers when the router picked it (rules_time reads leave vs attendance).
+SPECIALIST_DOMAIN = {"time": "leave", "people": "people", "payroll": "payroll", "documents": "documents",
+                     "recruitment": "recruitment", "general": "general"}
+
+
+class Handoff:
+    """A specialist's answer that the message belongs to another specialist."""
+
+    def __init__(self, specialist: str):
+        self.specialist = specialist
+
+
+def _transfer_schema(options: list[Specialist]) -> dict:
+    return {"type": "function", "function": {
+        "name": TRANSFER,
+        "description": "Hand the person's message to another specialist when it belongs to their area (for example a "
+                       "candidate or job question reaching the leave specialist). Call it alone, before anything else; "
+                       "never to refuse something the person may not do.",
+        "parameters": {"type": "object", "additionalProperties": False, "required": ["specialist"], "properties": {
+            "specialist": {"type": "string", "enum": [spec.name for spec in options],
+                           "description": "; ".join(f"{spec.name}: {router.SCOPES.get(spec.name, spec.title)}" for spec in options)},
+        }},
+    }}
+
+
+def answer_with_llm(turn: Turn, client, specialist: Specialist, history: list[dict], message: str,
+                    handoff: list[Specialist] | None = None) -> str | Handoff:
+    """The specialist's reply, or a ``Handoff`` when it says another specialist (one of ``handoff``) should answer."""
     leave_codes = ", ".join(f"{t.code} ({t.name})" for t in leave_service.list_types(turn.db) if t.active) or "none"
     system = SYSTEM_PROMPT.format(specialist=specialist.prompt, today=today_ist().isoformat(), leave_codes=leave_codes)
     messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message}]
-    definitions = [tool.schema() for tool in turn.tools]
+    definitions = [tool.schema() for tool in turn.tools] + ([_transfer_schema(handoff)] if handoff else [])
     budget = MAX_TOOL_CALLS_PER_TURN
     for _ in range(MAX_LLM_ROUNDS):
         started = _now()
@@ -131,6 +179,14 @@ def answer_with_llm(turn: Turn, client, specialist: Specialist, history: list[di
                                  "content": _tool_result({"error": "Too many lookups in one reply. Answer with what you have."})})
                 continue
             budget -= 1
+            if call.name == TRANSFER:
+                target = _transfer_target(call.arguments, handoff or [])
+                if target and not turn.proposals:  # a change already proposed stays with the specialist that made it
+                    turn.trace.step("llm", "handoff", "ok", _now(), None)
+                    return Handoff(target)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": _tool_result(
+                    {"error": "No transfer now. Answer the person yourself."})})
+                continue
             try:
                 arguments = json.loads(call.arguments or "{}")
                 if not isinstance(arguments, dict):
@@ -158,6 +214,14 @@ def answer_with_llm(turn: Turn, client, specialist: Specialist, history: list[di
     return "That took too many steps. Could you ask in a simpler way?"
 
 
+def _transfer_target(arguments: str | None, options: list[Specialist]) -> str | None:
+    try:
+        name = json.loads(arguments or "{}").get("specialist")
+    except (ValueError, AttributeError):
+        return None
+    return name if isinstance(name, str) and name in {spec.name for spec in options} else None
+
+
 # --- Entry point ---------------------------------------------------------------------------------
 
 def _answer_job_question(db: Database, user: dict, conversation: dict, waiting: dict, message: str) -> dict:
@@ -175,6 +239,32 @@ def _answer_job_question(db: Database, user: dict, conversation: dict, waiting: 
             "mode": "rules", "actions": [action] if action else [], "plans": [], "tool_calls": []}
 
 
+def choose_domain(db: Database, user: dict, message: str, previous: str | None, history: list[dict], client=None,
+                  trace: store.RunTrace | None = None) -> tuple[str, str]:
+    """The domain that answers ``message`` and who decided it: ``"rules"`` (database facts or keywords) or ``"llm"``.
+
+    Facts in the database (an application ref, a candidate's name) decide first. Then the model, when one is given,
+    reads the conversation; an error or an unusable answer falls back to the keyword rules.
+    """
+    rules_domain = route(message, user, previous, db)
+    if client is None or known_domain(message, user, db):
+        return rules_domain, "rules"
+    started = _now()
+    try:
+        chosen = router.classify(client, user, message, history)
+    except LLMProviderError as error:
+        logger.warning("Assistant routing failed, using the keyword rules: %s", error)
+        if trace:
+            trace.step("llm", "route", "error", started, type(error).__name__)
+        return rules_domain, "rules"
+    if trace:
+        trace.step("llm", "route", "ok" if chosen else "unusable", started)
+    if not chosen:
+        return rules_domain, "rules"
+    # Keep the rules' finer domain when they agree (the Time specialist answers leave and attendance).
+    return (rules_domain if DOMAIN_SPECIALIST.get(rules_domain) == chosen else SPECIALIST_DOMAIN[chosen]), "llm"
+
+
 def chat(db: Database, user: dict, message: str, conversation_id: str | None = None) -> dict:
     message = message.strip()
     conversation = store.get_conversation(db, user, conversation_id) if conversation_id else store.start_conversation(db, user, message)
@@ -184,24 +274,41 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
         if waiting:
             return _answer_job_question(db, user, conversation, waiting, message)
     greeting = bool(GREETING.match(message))
-    domain = "general" if greeting else route(message, user, conversation.get("domain"), db)
-    specialist, refused = specialist_for(domain, user)
     trace = store.RunTrace(user, conversation["_id"])
-    turn = Turn(db, user, conversation["_id"], trace, specialist.tools(user), message)
+    history = store.history_messages(conversation)
     mode, model = "rules", None
 
     client = None
-    if not greeting and not refused:
+    if not greeting:
         try:
             client = get_llm_client()
             model = getattr(client, "model", None)
         except (LLMNotConfigured, LLMConfigError):
             client = None
 
+    if greeting:
+        domain, routed = "general", "rules"
+    else:
+        domain, routed = choose_domain(db, user, message, conversation.get("domain"), history,
+                                       client if settings.agent_llm_routing else None, trace)
+    specialist, refused = specialist_for(domain, user)
+    turn = Turn(db, user, conversation["_id"], trace, specialist.tools(user), message)
+    if refused:
+        client = None  # the general assistant explains what the person can do, without the model
+
     reply = None
     if client is not None:
         try:
-            reply = answer_with_llm(turn, client, specialist, store.history_messages(conversation), message)
+            others = [spec for spec in router.allowed(user) if spec.name != specialist.name]
+            answer = answer_with_llm(turn, client, specialist, history, message, handoff=others)
+            if isinstance(answer, Handoff):  # the specialist says it belongs elsewhere: hand it over, once
+                earlier = turn.tool_calls
+                specialist = SPECIALISTS[answer.specialist]
+                domain = SPECIALIST_DOMAIN[specialist.name]
+                turn = Turn(db, user, conversation["_id"], trace, specialist.tools(user), message)
+                turn.tool_calls = earlier + turn.tool_calls
+                answer = answer_with_llm(turn, client, specialist, history, message)
+            reply = answer
             mode = "llm"
         except LLMProviderError as error:
             logger.warning("Assistant LLM failed, answering with rules: %s", error)
@@ -227,4 +334,4 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
     ], specialist=specialist.name)
     trace.save(db, domain=domain, specialist=specialist.name, mode=mode, model=model)
     return {"conversation_id": conversation["_id"], "reply": reply, "domain": domain, "specialist": specialist.name, "mode": mode,
-            "actions": turn.proposals, "plans": turn.plans, "tool_calls": turn.tool_calls}
+            "routed_by": routed, "actions": turn.proposals, "plans": turn.plans, "tool_calls": turn.tool_calls}

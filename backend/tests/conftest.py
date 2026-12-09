@@ -47,6 +47,8 @@ def client(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
         monkeypatch.setattr(settings, name, None)
     monkeypatch.setattr(settings, "meeting_provider", "none")
     monkeypatch.setattr(settings, "agent_api_base_url", None)
+    # Scripted fake LLMs answer the specialist's calls; routing tests turn the router call back on themselves.
+    monkeypatch.setattr(settings, "agent_llm_routing", False)
     monkeypatch.setattr(settings, "smtp_host", None)
     monkeypatch.setattr(settings, "email_backend", "smtp")  # a developer's EMAIL_BACKEND=console must not leak in
     monkeypatch.setattr(settings, "google_calendar_service_account_file", None)

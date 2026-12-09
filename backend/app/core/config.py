@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     # Background jobs (stuck-record cleanup, document expiry reminders). Turn off for one-off scripts or extra workers.
     scheduler_enabled: bool = True
     agent_chat_enabled: bool = True  # the HR assistant (/agent); sends HR data to the LLM provider when one is configured
+    # With an LLM configured, the supervisor asks it which specialist should answer (keyword rules are the fallback).
+    agent_llm_routing: bool = True
     evaluation_allow_before_start: bool = False
     meeting_provider: str = "none"  # none | zoom | webhook
     meeting_link_expiry_hours: int = Field(default=24, ge=1, le=720)

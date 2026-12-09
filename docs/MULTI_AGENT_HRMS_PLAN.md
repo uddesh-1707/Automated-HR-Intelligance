@@ -74,7 +74,7 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
                                │  chat
                                ▼
                     Supervisor (router)
-        rules classifier first; LLM classification if configured
+        LLM classification if configured (built 2026-12-10, agent/router.py); database facts first; keyword rules as the fallback
                                │  hands the turn to one specialist
    ┌──────────┬──────────┬─────────┬────────────┬────────────┬─────────────┬──────────┬───────────┐
    People     Time       Payroll   Recruitment  Onboarding   Performance   Policy     Analytics

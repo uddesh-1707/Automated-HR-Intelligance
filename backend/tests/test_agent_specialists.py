@@ -12,7 +12,7 @@ from app.services import job_suggestions
 from app.services.agent import supervisor
 from app.services.agent.specialists import SPECIALISTS, specialist_for
 from app.services.agent.tools import TOOLS
-from app.services.llm import LLMResponse, ToolCall
+from app.services.llm import LLMProviderError, LLMResponse, ToolCall
 from helpers import signup_employee
 from test_interview_workflow import AvailableCalendar, configure_rounds, create_application, create_job, record_round_one
 
@@ -210,6 +210,20 @@ def test_questions_about_the_shortlist_never_propose_a_new_one(client, admin_hea
 def test_reject_with_an_application_ref_is_about_the_candidate(client, recruiter_headers, hiring):
     reply = _chat(client, recruiter_headers, f"reject {hiring['ravi']}")
     assert reply["specialist"] == "recruitment" and reply["actions"][0]["tool"] == "set_application_stage"
+
+
+def test_reject_with_a_candidate_name_is_about_the_candidate(client, recruiter_headers, admin_headers, hiring, db):
+    # "reject" alone used to send this to the leave specialist, which said it can't help with candidates.
+    for headers in (recruiter_headers, admin_headers):
+        reply = _chat(client, headers, "reject ravi kumar")
+        assert reply["specialist"] == "recruitment", reply
+        assert reply["actions"][0]["tool"] == "set_application_stage"
+        stored = db["agent_actions"].find_one({"_id": reply["actions"][0]["id"]})
+        assert stored["args"] == {"application_id": hiring["ravi"], "stage": "rejected"}
+        cancel = client.post(f"/api/v1/agent/actions/{reply['actions'][0]['id']}/cancel", headers=headers)
+        assert cancel.status_code == 200, cancel.text
+    # A name that isn't a candidate still goes to leave.
+    assert _chat(client, admin_headers, "reject Somebody Else")["specialist"] == "time"
 
 
 def test_routing_keeps_leave_and_people_questions_out_of_recruitment(client, admin_headers, employee_headers):
@@ -520,3 +534,107 @@ def test_editing_the_card_ends_the_questions(client, admin_headers, db):
     after = _answer(client, admin_headers, conversation, "list open jobs")
     assert after["tool_calls"][0]["name"] == "list_jobs"
     assert db[AGENT_ACTIONS].find_one({"_id": action_id})["args"]["department"] == "Quality"
+
+
+# --- Supervisor understanding (LLM routing) and handoffs between specialists --------------------
+
+class ScriptedLLM:
+    """Answers each call from a script; an exception in the script is raised. Records what each call saw."""
+    model = "fake-model"
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls: list[dict] = []
+
+    def chat(self, messages, tools=None):
+        self.calls.append({"messages": messages, "tools": [t["function"]["name"] for t in tools or []], "schemas": tools or []})
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _route(name):
+    return LLMResponse(content=json.dumps({"specialist": name}), tool_calls=[])
+
+
+def _say(text):
+    return LLMResponse(content=text, tool_calls=[])
+
+
+@pytest.fixture
+def llm_routing(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "agent_llm_routing", True)
+
+    def use(script):
+        fake = ScriptedLLM(script)
+        monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+        return fake
+    return use
+
+
+def test_the_model_routes_a_follow_up_from_the_conversation(client, admin_headers, hiring, llm_routing):
+    # Reported by the user: "reject prathmesh Santosh Bavge", then "but you earlier rejected it", went to the leave
+    # specialist (keywords: "reject" means leave), which refused. The model reads the conversation instead.
+    first = _chat(client, admin_headers, "find candidate Ravi")  # no LLM yet: keyword rules answer
+    assert first["specialist"] == "recruitment" and first["routed_by"] == "rules"
+    fake = llm_routing([_route("recruitment"), _call("set_application_stage", application_id=hiring["ravi"], stage="rejected"),
+                        _say("Press Confirm to reject Ravi Kumar.")])
+    reply = _chat(client, admin_headers, "ok reject him", first["conversation_id"])
+    assert reply["specialist"] == "recruitment" and reply["routed_by"] == "llm" and reply["mode"] == "llm"
+    assert reply["actions"][0]["tool"] == "set_application_stage"
+    router_call = fake.calls[0]
+    assert router_call["tools"] == []  # the router sees no tools and no HR data, only the chat text
+    assert "find candidate Ravi" in router_call["messages"][1]["content"]
+    assert "ok reject him" in router_call["messages"][1]["content"]
+    assert "set_application_stage" in fake.calls[1]["tools"]  # the specialist runs with its own tools
+
+
+def test_the_router_offers_only_specialists_the_person_may_use(client, employee_headers, llm_routing):
+    fake = llm_routing([_route("recruitment"), _call("my_leave_balances"), _say("You have 12 CL left.")])
+    reply = _chat(client, employee_headers, "how many leaves do I have")
+    # An employee can't use Recruitment: it isn't offered, and an answer naming it is ignored (keyword rules decide).
+    assert "- recruitment:" not in fake.calls[0]["messages"][0]["content"]
+    assert reply["specialist"] == "time" and reply["routed_by"] == "rules"
+
+
+@pytest.mark.parametrize("router_answer", [_say("I think recruitment."), _say('{"specialist": "astrology"}'),
+                                           LLMProviderError("router down")])
+def test_an_unusable_router_answer_falls_back_to_the_keyword_rules(client, recruiter_headers, hiring, llm_routing, router_answer):
+    fake = llm_routing([router_answer, _call("list_jobs"), _say("Workflow Engineer is open.")])
+    reply = _chat(client, recruiter_headers, "list open jobs")
+    assert reply["specialist"] == "recruitment" and reply["routed_by"] == "rules" and reply["mode"] == "llm"
+    assert len(fake.calls) == 3
+
+
+def test_a_specialist_hands_a_request_it_does_not_own_to_the_right_one(client, admin_headers, hiring, monkeypatch):
+    # Router off (keywords pick Time for "reject ..."): the Time specialist transfers instead of refusing.
+    fake = ScriptedLLM([_call("transfer_to_specialist", specialist="recruitment"),
+                        _call("set_application_stage", application_id=hiring["ravi"], stage="rejected"),
+                        _say("Press Confirm to reject Ravi Kumar.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, admin_headers, "reject the one from ravi")  # keywords: leave
+    assert fake.calls[0]["tools"][-1] == "transfer_to_specialist"
+    assert "decide_leave" in fake.calls[0]["tools"] and "set_application_stage" not in fake.calls[0]["tools"]
+    # The second specialist gets its own tools and can't transfer again (one handoff per reply).
+    assert "set_application_stage" in fake.calls[1]["tools"] and "transfer_to_specialist" not in fake.calls[1]["tools"]
+    assert reply["specialist"] == "recruitment" and reply["domain"] == "recruitment"
+    assert reply["actions"][0]["tool"] == "set_application_stage"
+
+
+def test_a_handoff_only_goes_to_a_specialist_the_person_may_use(client, employee_headers, monkeypatch):
+    fake = ScriptedLLM([_call("transfer_to_specialist", specialist="recruitment"), _say("I can help with your leave.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, employee_headers, "cancel my leave")
+    enum = fake.calls[0]["schemas"][-1]["function"]["parameters"]["properties"]["specialist"]["enum"]
+    assert "recruitment" not in enum and "time" not in enum  # not offered, and never to itself
+    assert reply["specialist"] == "time" and "No transfer now" in fake.calls[1]["messages"][-1]["content"]
+
+
+def test_a_fact_in_the_database_decides_before_the_model(client, recruiter_headers, hiring, llm_routing):
+    # An application ref is a candidate for certain; the model, which can't see the database, isn't asked.
+    fake = llm_routing([_call("set_application_stage", application_id=hiring["ravi"], stage="rejected"), _say("Press Confirm.")])
+    reply = _chat(client, recruiter_headers, f"reject {hiring['ravi']}")
+    assert reply["specialist"] == "recruitment" and reply["routed_by"] == "rules"
+    assert "set_application_stage" in fake.calls[0]["tools"]  # the first call is the specialist's, not the router's

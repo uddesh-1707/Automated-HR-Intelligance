@@ -300,6 +300,17 @@ def _stage(text: str, after_to: bool = False) -> str | None:
     return None
 
 
+# "reject Prathmesh Bavge": a candidate named without an application ref. The name is checked against candidates
+# before anything uses it, so "reject the rest" or a leave request never turns into a candidate search.
+CANDIDATE_REJECT = re.compile(r"^\s*(?:please\s+)?(?:reject|decline)\s+(?:the\s+)?(?:(?:candidate|applicant)\s+)?"
+                              r"(?P<name>[^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_][^\W\d_.'-]*){0,5})\s*[.!]?\s*$", re.I)
+
+
+def rejected_candidate_name(head: str) -> str | None:
+    match = CANDIDATE_REJECT.match(head)
+    return match.group("name").strip() if match else None
+
+
 def _applications_text(results: list[dict]) -> str:
     lines = []
     for item in results[:10]:
@@ -469,6 +480,18 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
             return "Which stage should it move to: needs review, screening, offer, hired or rejected?"
         proposal = turn.propose("set_application_stage", {"application_id": application.group(0), "stage": stage})
         return f"{proposal['summary']}\nPress Confirm to change the stage."
+    name = None if application else rejected_candidate_name(head)
+    if name:
+        found = [row for row in turn.read("search_applications", {"query": name, "limit": 10}).get("results", [])
+                 if name.lower() in str(row.get("candidate_name") or "").lower()]
+        open_ones = [row for row in found if row.get("stage") != "rejected"]
+        if len(open_ones) == 1:
+            proposal = turn.propose("set_application_stage", {"application_id": open_ones[0]["application_id"], "stage": "rejected"})
+            return f"{proposal['summary']}\nPress Confirm to change the stage."
+        if open_ones:
+            return f"{name} matches several applications. Which one?\n{_applications_text(open_ones)}\nSay \"reject application <ref>\"."
+        if found:
+            return f"{found[0]['candidate_name']}'s application is already rejected."
     if application:
         item = turn.read("application_details", {"application_id": application.group(0)})
         missing = ", ".join(str(m) for m in item.get("missing_criteria", [])[:5]) or "none recorded"

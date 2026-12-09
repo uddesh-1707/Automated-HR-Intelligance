@@ -44,6 +44,7 @@ class ChatResponse(BaseModel):
     domain: str
     specialist: str = "general"  # time, people, payroll, documents, recruitment or general
     mode: Literal["rules", "llm"]
+    routed_by: Literal["rules", "llm"] = "rules"  # who chose the specialist: keyword rules or the model
     actions: list[AgentAction]
     plans: list[dict] = []  # interview scheduling plans prepared in this reply; HR confirms them separately
     tool_calls: list[ToolCallSummary]
