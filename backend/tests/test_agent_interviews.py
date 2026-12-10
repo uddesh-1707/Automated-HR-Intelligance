@@ -236,3 +236,56 @@ def test_with_the_model_the_rounds_card_still_asks_people_and_time(client, admin
     assert [a["tool"] for a in reply["actions"]] == ["set_interview_rounds"]
     assert set(reply["consulted"]) == {"people", "time"}
     assert reply["actions"][0]["args"]["rounds"][0]["interviewers"] == ["meena@example.com"]
+
+
+# --- Review findings (2026-12-10) ----------------------------------------------------------------
+
+@pytest.mark.parametrize("message", [
+    "Create a schedule for the technical round of Workflow Engineer next week",
+    "Arrange interviews for the shortlisted Workflow Engineer candidates tomorrow",
+])
+def test_scheduling_a_job_that_has_rounds_never_offers_to_replace_them(client, admin_headers, team, calendar, message):
+    configure_rounds(client, admin_headers, team["job_id"])
+    reply = _chat(client, admin_headers, message)
+    assert "set_interview_rounds" not in [a["tool"] for a in reply["actions"]]
+
+
+def test_asking_who_passed_lists_outcomes_instead_of_recording_one(client, admin_headers, team, db):
+    configure_rounds(client, admin_headers, team["job_id"])
+    _interview(db, team, datetime.now(timezone.utc) - timedelta(hours=3))
+    for message in ("show candidates who passed the technical round for Workflow Engineer", "list who failed the HR round"):
+        reply = _chat(client, admin_headers, message)
+        assert reply["actions"] == [] and "couldn't find an interview" not in reply["reply"], (message, reply["reply"])
+
+
+def test_publish_words_about_other_areas_are_not_recruitment():
+    admin = {"role": "admin"}
+    assert supervisor.route("publish payslips for November", admin) == "payroll"
+    assert supervisor.route("publish the holiday list for 2027", admin) == "leave"
+    assert supervisor.route("publish the DevOps Engineer job", admin) == "recruitment"
+
+
+def test_a_full_name_picks_one_candidate_among_shared_first_names(client, admin_headers, team, db):
+    configure_rounds(client, admin_headers, team["job_id"])
+    _interview(db, team, datetime.now(timezone.utc) - timedelta(hours=3))
+    shah = create_application(client, team["job_id"], "ravi.shah@example.com", "Ravi Shah")
+    application = db["applications"].find_one({"_id": shah})
+    db[INTERVIEWS].insert_one({
+        "_id": "interview-shah", "application_id": shah, "candidate_id": application["candidate_id"],
+        "job_id": team["job_id"], "round_id": "technical-1", "round_name": "Technical Interview 1",
+        "starts_at": datetime.now(timezone.utc) - timedelta(hours=2), "duration_minutes": 60, "timezone": "UTC",
+        "interview_type": "technical", "interviewers": ["Interviewer"], "interviewer_emails": ["interviewer@example.com"],
+        "status": "scheduled", "outcome": "pending_evaluation", "evaluation_notes": ""})
+    assert interview_setup.find_interview(db, "Ravi Kumar passed Technical Interview 1")["application_id"] == team["ravi"]
+    assert interview_setup.find_interview(db, "Ravi Shah passed Technical Interview 1")["application_id"] == shah
+    with pytest.raises(Exception, match="Several candidates match"):
+        interview_setup.find_interview(db, "Ravi passed Technical Interview 1")
+
+
+def test_parse_rounds_joined_by_and_and_names_before_other_words():
+    rounds = interview_setup.parse_rounds("set up interviews for Data Analyst: a technical round and an HR round", "Data Analyst")
+    assert [r["name"] for r in rounds] == ["Technical round", "HR round"]
+    rounds = interview_setup.parse_rounds("Set up a technical round with Ravi for Data Analyst next week", "Data Analyst")
+    assert rounds[0]["interviewer_names"] == ["Ravi"]
+    rounds = interview_setup.parse_rounds("a technical round with Asha and Ravi Kumar", "")
+    assert rounds[0]["interviewer_names"] == ["Asha", "Ravi Kumar"]

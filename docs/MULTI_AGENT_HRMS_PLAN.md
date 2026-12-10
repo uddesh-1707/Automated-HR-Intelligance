@@ -16,7 +16,7 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 | Cloud storage, compliance agent, payroll agent, MCP | **Not started** | Phases 6 and 7. |
 
 **Next, in order:**
-1. **Finish what is open** (S): ~~fix the resume parser findings~~ (done 2026-12-10), ~~re-match the 4 existing applications~~ (done), run a code review on the matching and interview work, and push.
+1. **Finish what is open** (S): ~~fix the resume parser findings~~ (done 2026-12-10), ~~re-match the 4 existing applications~~ (done), ~~run a code review on the matching and interview work~~ (done: 8 findings fixed), and push.
 2. **Phase 2 — Policy specialist with RAG** (M): Pinecone and the embedding provider are now set up and tested, so this is the cheapest feature to finish; it completes feature 11's "ask about policies".
 3. **Phase 3 — Performance** (L): completes features 6 and 7 at once.
 4. **Phase 4 — Offers and onboarding** (L): completes feature 2; decide the LangGraph gate at its start.

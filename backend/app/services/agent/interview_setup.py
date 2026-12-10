@@ -94,9 +94,16 @@ KINDS = [
     (r"\b(?:hr|human resources|culture(?: fit)?)\b", "HR round", "phone", 30, True),
     (r"\bfinal\b", "Final round", "other", 45, False),
 ]
-STEP_SPLIT = re.compile(r"\s*(?:,|;|\bthen\b|\bfollowed by\b|\bafter that\b|\band finally\b|\bnext\b)\s*", re.I)
+_KIND_START = (r"(?:an?\s+|the\s+)?(?:\d{2,3}[\s-]*min\w*\s+)?(?:coding|system design|tech\w*|hiring manager|manager\w*|"
+               r"phone screen\w*|screening call|intro\w* call|hr|human resources|culture|final)\b")
+# Steps: separators, and "and" only when a round type follows ("a technical round and an HR round"), never between
+# names ("with Asha and Ravi").
+STEP_SPLIT = re.compile(r"\s*(?:,|;|\bthen\b|\bfollowed by\b|\bafter that\b|\band finally\b|\bnext\b|"
+                        r"\band\b(?=\s+" + _KIND_START + r"))\s*", re.I)
 MINUTES = re.compile(r"\b(\d{2,3})\s*-?\s*(?:min(?:ute)?s?)\b|\b(\d(?:\.\d)?)\s*-?\s*(?:hours?|hrs?)\b", re.I)
-WITH_NAMES = re.compile(r"\bwith\s+(.+?)\s*$", re.I)
+# Interviewers after "with", up to the end or to words that are not names ("with Ravi for Data Analyst next week").
+WITH_NAMES = re.compile(r"\bwith\s+(.+?)(?=\s+(?:for|on|at|in|from|by|during|next|this|tomorrow|today|"
+                        r"before|after)\b|\s*$)", re.I)
 NOT_A_NAME = re.compile(r"^(?:the|a|an|someone|somebody|anyone|any|one|two|an?\s+interviewer|interviewers?|people|"
                         r"members?|team|panel|engineering|hr|me|us)\b", re.I)
 
@@ -355,7 +362,13 @@ def find_interview(db: Database, candidate: str, round_hint: str | None = None) 
         parts = [w for w in re.findall(r"[a-z0-9]+", full.casefold()) if len(w) >= 3]
         return bool(full) and (full.casefold() in hint.casefold() or (parts and parts[0] in words))
 
-    mine = [i for i in interviews if named(i)]
+    def full_name(interview: dict) -> bool:
+        full = names.get(interview.get("candidate_id"), "")
+        return bool(full) and full.casefold() in hint.casefold()
+
+    # A full name (or the application ref) beats a first name that other candidates share.
+    mine = [i for i in interviews if full_name(i) or (i.get("application_id") and i["application_id"] in hint)]
+    mine = mine or [i for i in interviews if named(i)]
     if not mine:
         raise HTTPException(status_code=404, detail="I couldn't find an interview for that candidate. Check the name on the Interviews page.")
     people = {i["application_id"] for i in mine}

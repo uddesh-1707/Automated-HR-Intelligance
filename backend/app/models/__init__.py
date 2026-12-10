@@ -47,6 +47,20 @@ def new_id() -> str:
     return str(uuid4())
 
 
+def ensure_ttl(db: Database, collection: str, field: str, seconds: int) -> None:
+    """A TTL index whose lifetime comes from a setting: create it, or change it in place when the setting changed.
+
+    create_index with a different expireAfterSeconds on an existing index fails (IndexOptionsConflict) and would stop
+    the API from starting; collMod updates the lifetime without rebuilding the index.
+    """
+    for index in db[collection].list_indexes():
+        if dict(index["key"]) == {field: 1}:
+            if index.get("expireAfterSeconds") != seconds:
+                db.command("collMod", collection, index={"keyPattern": {field: 1}, "expireAfterSeconds": seconds})
+            return
+    db[collection].create_index(field, expireAfterSeconds=seconds)
+
+
 def create_indexes(db: Database) -> None:
     db[USERS].create_index("email", unique=True)
     db[JOBS].create_index("title_normalized", unique=True)
@@ -142,7 +156,7 @@ def create_indexes(db: Database) -> None:
     db[AGENT_RUNS].create_index([("user_id", 1), ("created_at", -1)])
     db[AGENT_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # traces kept 90 days
     from app.core.config import settings
-    db[EMBEDDING_CACHE].create_index("created_at", expireAfterSeconds=settings.embedding_cache_days * 24 * 3600)
+    ensure_ttl(db, EMBEDDING_CACHE, "created_at", settings.embedding_cache_days * 24 * 3600)
     # One shortlist run at a time per job: "active" is set only while it is queued or running.
     db[SHORTLIST_RUNS].create_index("job_id", unique=True, name="one_active_run_per_job",
                                     partialFilterExpression={"active": {"$eq": True}})

@@ -380,3 +380,64 @@ def test_contact_header_is_not_a_resume_chunk():
     texts = " ".join(chunk["text"] for chunk in chunks)
     assert "Tally" in texts and "meena@example.com" not in texts
     assert all("Tally" in chunk["text"] or "GST" in chunk["text"] for chunk in chunks)
+
+
+# ------------------------------------------------------------------ review findings (2026-12-10)
+
+
+def test_changing_the_cache_lifetime_updates_the_index_instead_of_failing():
+    from app.models import ensure_ttl
+
+    class Collection:
+        def __init__(self, indexes):
+            self.indexes, self.created = indexes, []
+
+        def list_indexes(self):
+            return iter(self.indexes)
+
+        def create_index(self, field, **options):
+            self.created.append((field, options))
+
+    class Db(dict):
+        commands = []
+
+        def command(self, *args, **kwargs):
+            self.commands.append((args, kwargs))
+
+    existing = Db(cache=Collection([{"key": {"_id": 1}}, {"key": {"created_at": 1}, "expireAfterSeconds": 100}]))
+    ensure_ttl(existing, "cache", "created_at", 200)
+    assert existing.commands == [(("collMod", "cache"), {"index": {"keyPattern": {"created_at": 1}, "expireAfterSeconds": 200}})]
+    assert existing["cache"].created == []
+    Db.commands = []
+    same = Db(cache=Collection([{"key": {"created_at": 1}, "expireAfterSeconds": 200}]))
+    ensure_ttl(same, "cache", "created_at", 200)
+    assert same.commands == [] and same["cache"].created == []
+    empty = Db(cache=Collection([{"key": {"_id": 1}}]))
+    ensure_ttl(empty, "cache", "created_at", 200)
+    assert empty["cache"].created == [("created_at", {"expireAfterSeconds": 200})]
+
+
+def test_a_slow_index_connection_does_not_block_the_embedding_client(monkeypatch):
+    import threading
+    import time
+
+    from app.services import semantic_matching
+
+    monkeypatch.setattr(semantic_matching, "_clients", {})
+    monkeypatch.setattr(semantic_matching, "_build_locks", {})
+    started, release = threading.Event(), threading.Event()
+
+    def slow_index():
+        started.set()
+        release.wait(5)
+        return "index"
+
+    worker = threading.Thread(target=semantic_matching._shared, args=("pinecone", slow_index))
+    worker.start()
+    assert started.wait(5)
+    began = time.perf_counter()
+    assert semantic_matching._shared("embeddings", lambda: "client") == "client"
+    assert time.perf_counter() - began < 1  # not waiting for the Pinecone build
+    release.set()
+    worker.join(5)
+    assert semantic_matching._shared("pinecone", lambda: "rebuilt") == "index"  # built once, reused

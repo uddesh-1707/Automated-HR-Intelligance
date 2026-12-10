@@ -494,11 +494,15 @@ def _publish_reply(turn: Turn, head: str) -> str:
 
 SETUP_ROUNDS = re.compile(
     r"\b(?:set\s*up|setup|configure|create|add|define|plan|design|make)\b.{0,60}\b(?:interview\s+)?rounds?\b|"
-    r"\b(?:set\s*up|setup|configure|plan|organi[sz]e|arrange)\s+(?:the\s+|an?\s+)?interviews?\b|"
+    r"\b(?:set\s*up|setup|configure)\s+(?:the\s+|an?\s+)?interviews?\b|"
     r"\binterview\s+(?:process|pipeline|panel|rounds)\s+for\b", re.I)
 OUTCOMES = [("failed", re.compile(r"\b(?:failed|fails|did(?:n't| not) (?:pass|clear)|not (?:passed|cleared))\b")),
             ("on_hold", re.compile(r"\bon hold\b")),
             ("passed", re.compile(r"\b(?:passed|passes|cleared|clears)\b"))]
+# Wording that schedules interviews rather than defining rounds ("arrange interviews", "create a schedule").
+SCHEDULING = re.compile(r"\b(?:re)?schedul\w*\b|\bbook\b|\b(?:arrange|organi[sz]e|plan)\b.{0,40}\binterviews?\b", re.I)  # includes everything SCHEDULE_VERB matches
+# Asking about outcomes ("show candidates who passed"), not reporting one.
+LISTING = re.compile(r"^\s*(?:show|list|display|view|see|find|get|give|tell)\b|\b(?:who|which|candidates|applicants|everyone|anyone)\b", re.I)
 INTERVIEW_WORD = re.compile(r"\b(?:interview|round|technical|tech|hr|coding|final|screen)\b")
 
 
@@ -542,14 +546,15 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
-    if SETUP_ROUNDS.search(head) and not QUESTION_START.match(head):
-        return _rounds_reply(turn, message, schedule=bool(SCHEDULE_VERB.search(head)))
+    scheduling = bool(SCHEDULING.search(head))
+    if SETUP_ROUNDS.search(head) and not QUESTION_START.match(head) and not scheduling:
+        return _rounds_reply(turn, message, schedule=False)
     outcome = _outcome(lower)
-    if outcome and not SCHEDULE_VERB.search(head) and not QUESTION_START.match(head) and not application:
+    if outcome and not scheduling and not QUESTION_START.match(head) and not LISTING.search(head) and not application:
         proposal = turn.propose("record_interview_outcome", {"candidate": head[:200], "outcome": outcome,
                                                              **({"notes": split_reason(message)[1][:2000]} if split_reason(message)[1] else {})})
         return proposal_reply(proposal)
-    if SCHEDULE_VERB.search(head) and not QUESTION_START.match(head):
+    if scheduling and not QUESTION_START.match(head):
         job = _job_without_rounds(turn, message)
         if job is not None:  # nothing to schedule yet: set the rounds up first, and prepare the schedule on Accept
             return _rounds_reply(turn, message, schedule=True, job=job)

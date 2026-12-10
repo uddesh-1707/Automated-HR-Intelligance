@@ -57,7 +57,8 @@ DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"(?:accept|apply|approve)\s+(?:all\s+)?(?:the\s+)?(?:screening\s+)?recommendations?|best match(?:es)?|"
         r"(?:re)?schedul\w*\b.{0,40}\b(?:interviews?|rounds?|tech(?:nical)?|candidates?)|"
         r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?)\b|(?<!leave )(?<!my )\bapplications?\b|"
-        r"\bpublish\w*\b(?!.*\bpolic)", re.I)),
+        # "publish" is about jobs unless the message names another area ("publish payslips", "the holiday list").
+        r"\bpublish\w*\b(?!.*\b(?:polic\w*|pay ?slips?|payroll|salar\w*|holidays?|leaves?|attendance|documents?)\b)", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holidays?|time off|vacation|balance|cl|sl|el|casual|sick|earned|days? off|wfh|away|out of office|cancel)\b", re.I)),
     ("attendance", re.compile(r"\b(attendance|check(?:\s+me)?[\s-]?in|check(?:\s+me)?[\s-]?out|clock(ed)? ?(in|out)|late|present|absent|lop|working hours)\b", re.I)),
     ("payroll", re.compile(r"\b(pay ?slips?|payroll|salary|pay|tds|net pay|ctc|deductions?|pf|get paid|pay ?day)\b", re.I)),

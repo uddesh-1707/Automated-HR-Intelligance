@@ -203,9 +203,15 @@ HR_COMMON = [
     ("Schedule Technical Interview 2 for the Workflow Engineer candidates", "recruitment", "prepare_interview_schedule"),
     ("book round 2 interviews for passed candidates of Workflow Engineer", "recruitment", "prepare_interview_schedule"),
     ("reschedule Pallavi's interview to next week", "recruitment", "prepare_interview_schedule"),
-    # Changed on purpose (2026-12-11): Data Analyst has no interview rounds, which used to end in "Configure rounds before
-    # scheduling"; the assistant now offers the rounds card first (and prepares the plan when HR accepts it).
+    ("schedule interviews for Workflow Engineer next week", "recruitment", "prepare_interview_schedule"),  # has rounds
+    # Data Analyst has no interview rounds: the assistant offers the rounds card first (and prepares the plan when HR
+    # accepts it). Until 2026-12-11 this case expected prepare_interview_schedule, whose answer was "Configure rounds
+    # before scheduling"; the review asked to keep that phrasing for a job with rounds (the case above) instead.
     ("schedule interviews for Data Analyst next week", "recruitment", "set_interview_rounds"),
+    # Review findings (2026-12-10): scheduling words never replace a job's rounds; asking who passed is a read.
+    ("Arrange interviews for the shortlisted Workflow Engineer candidates tomorrow", "recruitment", "prepare_interview_schedule"),
+    ("Create a schedule for the technical round of Workflow Engineer next week", "recruitment", "prepare_interview_schedule"),
+    ("show candidates who passed the technical round for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("how do I schedule an interview", "recruitment", None),  # a question, not an instruction
     # Recruitment: shortlisting (proposal)
     ("shortlist candidates for Workflow Engineer", "recruitment", "shortlist_candidates"),

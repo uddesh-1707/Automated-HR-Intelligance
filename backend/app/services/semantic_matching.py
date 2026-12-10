@@ -233,7 +233,8 @@ class PineconeVectorIndex:
         )
 
 
-_clients_lock = threading.Lock()
+_clients_lock = threading.Lock()  # guards the two dicts only, never a build
+_build_locks: dict[str, threading.Lock] = {}
 _clients: dict[str, object] = {}
 
 
@@ -246,8 +247,16 @@ def _shared(name: str, factory):
         found = _clients.get(name)
         if found is not None and found[0] == key:
             return found[1]
+        build_lock = _build_locks.setdefault(name, threading.Lock())
+    # One lock per client: a slow Pinecone connection (a network lookup) never makes chat wait for its embeddings.
+    with build_lock:
+        with _clients_lock:
+            found = _clients.get(name)
+            if found is not None and found[0] == key:
+                return found[1]
         instance = factory()
-        _clients[name] = (key, instance)
+        with _clients_lock:
+            _clients[name] = (key, instance)
         return instance
 
 
