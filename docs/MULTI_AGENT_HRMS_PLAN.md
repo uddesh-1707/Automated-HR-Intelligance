@@ -44,7 +44,7 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 | 3. Screening | Match %, recommendation, insights, moves strong matches to Screening (never rejects), ranks shortlists | Accepts recommendations | Built; stale shortlist rows and HR's edits being overwritten fixed (2026-12-10) |
 | 4. Communication | Drafts emails; **a rejection prepares its email (trigger, done)** | Approves each email | Built, with cancellation emails; **candidate status page: Milestone 4** |
 | 5. Interviews | Finds interviewers, avoids their leave, plans slots, Zoom links; **a pass prepares the next round's plan (trigger, done)**; feedback reminders; decision summary | Confirms plans; records pass / fail | Built, with feedback reminders, the decision summary and the A→B→A fix |
-| 6. Offer | Fills the offer from job and candidate, salary breakdown, PDF, expiry; **last round passed → "ready for an offer" (trigger, done); offer draft from Milestone 2** | Admin approves; HR sends; candidate accepts or declines | **Not started** (Milestone 2) |
+| 6. Offer | Fills the offer from job and candidate, salary breakdown, PDF, expiry; last round passed → "ready for an offer" and an offer draft (trigger) | Admin sets the pay and approves; HR sends; candidate accepts or declines by link | **Built** (Milestone 2, 2026-12-10) |
 | 7. Hire | Creates the employee from the candidate, links records, marks the opening filled, sends the account invitation | Confirms the hire | **Not started** (Milestone 3) |
 | 8. Onboarding | Checklist per department, owners and due dates, reminders, progress | Task owners mark done; HR verifies documents | **Not started** (Milestone 3) |
 | 9. Close the loop | Funnel analytics (time to hire, conversion, acceptance, source) | — | **Not started** (Milestone 4) |
@@ -53,12 +53,12 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 
 **Milestones:**
 1. ~~**Fill the gaps in stages 1–5 and add triggers**~~ (M). **Done 2026-12-10:** the trigger service and its triggers, "Waiting for you", rejection drafts, openings and "every opening filled", cancellation emails, feedback reminders, the decision summary (page, API and assistant), the A→B→A reschedule email, stale shortlist rows, HR's corrections surviving re-matching; "application received" already existed. Left for later in stage 2: repeat applicants, consent and retention (DPDP), OCR.
-2. **Offers** (M): offer from the application, salary preview from `payroll_rules.py`, admin approval, PDF, candidate accept/decline link, expiry, revisions, withdrawal; assistant tools.
+2. ~~**Offers**~~ (M). **Done 2026-12-10:** offer from the application (also drafted automatically after the last round), admin-only pay with the salary breakdown from `payroll_rules.py`, admin approval and send back, letter PDF, one-time candidate link to accept or decline, expiry job, revisions, withdrawal, resend; assistant tools `offer_status`, `prepare_offer`, `send_offer`. Filing the accepted letter in documents waits for Milestone 3 (it needs the employee record).
 3. **Hire → employee + onboarding** (L): employee record from the candidate without retyping, checklist templates, Onboarding specialist, new joiner's own list.
 4. **Candidate status page + funnel analytics** (S–M).
 5. **End-to-end check** (S): one smoke test from job to completed onboarding, by screens and by assistant, and a browser check.
 
-**Decisions before Milestone 2:** who approves offers (recommended: admin only); candidate pages by token link (recommended) or a candidate login; onboarding state in MongoDB records with the scheduler (recommended) instead of LangGraph; manager approval for new jobs and a careers page (recommended: later).
+**Decisions taken on 2026-12-10** (the user: "yes go ahead with milestone 2 with your recommendations"): administrators approve offers; candidate pages by one-time token link, no candidate login; onboarding state in MongoDB records with the scheduler, not LangGraph; manager approval for new jobs and a careers page later.
 
 ## 1. The goal, in one paragraph
 

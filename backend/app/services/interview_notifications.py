@@ -170,8 +170,12 @@ def _attachments(log: dict) -> list[tuple[str, bytes, str]]:
         return []
 
 
-def _deliver(db: Database, log: dict) -> str:
-    """Send one already-recorded email exactly once; returns its delivery_status."""
+def _deliver(db: Database, log: dict, body: str | None = None) -> str:
+    """Send one already-recorded email exactly once; returns its delivery_status.
+
+    ``body`` replaces the stored body for this send only: offer emails store the text without the candidate's
+    one-time link (HR can read the email history), and send it with the link.
+    """
     claimed = db[EMAIL_LOGS].find_one_and_update(
         {"_id": log["_id"], "$or": [
             {"delivery_status": {"$in": list(RETRYABLE)}},
@@ -184,7 +188,7 @@ def _deliver(db: Database, log: dict) -> str:
         return db[EMAIL_LOGS].find_one({"_id": log["_id"]}).get("delivery_status", "unknown")
     try:
         send_email(
-            recipient=claimed["recipient"], subject=claimed["subject"], body=claimed["body"],
+            recipient=claimed["recipient"], subject=claimed["subject"], body=body or claimed["body"],
             message_id=f"<{claimed['idempotency_key']}@hrms.local>", attachments=_attachments(claimed),
         )
     except EmailNotConfigured as exc:
@@ -201,6 +205,9 @@ def _deliver(db: Database, log: dict) -> str:
         result = {"delivery_status": "sent", "sent_at": datetime.now(timezone.utc), "error_message": None}
     db[EMAIL_LOGS].update_one({"_id": claimed["_id"]}, {"$set": {**result, "updated_at": datetime.now(timezone.utc)}})
     return result["delivery_status"]
+
+
+deliver_email = _deliver  # shared with offers (services/offers.py)
 
 
 def _record_and_send(

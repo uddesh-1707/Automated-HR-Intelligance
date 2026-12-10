@@ -198,6 +198,13 @@ HR_COMMON = [
     ("decision summary for Pallavi Ranamale", "recruitment", "candidate_decision"),
     ("how did Pallavi do in her interviews", "recruitment", "candidate_decision"),
     ("where does Pallavi stand", "recruitment", "candidate_decision"),
+    # Offers (milestone 2): prepare, send and follow one candidate's offer; pay never goes through the assistant.
+    ("prepare an offer for Pallavi Ranamale", "recruitment", "prepare_offer"),
+    ("draft an offer for Pallavi joining 15 Jan", "recruitment", "prepare_offer"),
+    ("send the offer to Pallavi Ranamale", "recruitment", "send_offer"),
+    ("offer status for Pallavi", "recruitment", "offer_status"),
+    ("has Pallavi accepted the offer?", "recruitment", "offer_status"),
+    ("did Pallavi decline the offer", "recruitment", "offer_status"),
     ("interview outcomes for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("who passed the technical interview for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("interview feedback for Workflow Engineer", "recruitment", "interview_outcomes"),

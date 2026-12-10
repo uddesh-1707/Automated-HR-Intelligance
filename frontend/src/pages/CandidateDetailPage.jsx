@@ -5,6 +5,7 @@ import { downloadFile } from "../services/download";
 import { ErrorMessage, StageBadge } from "../components/Feedback";
 import { ScreeningSummary } from "../components/Screening";
 import DecisionSummary from "../components/DecisionSummary";
+import OfferPanel from "../components/OfferPanel";
 
 const stages = ["needs_review", "screening", "interview", "offer", "hired", "rejected"];
 
@@ -247,6 +248,7 @@ export default function CandidateDetailPage() {
         {application.assessment.parse_warnings?.length > 0 && <div className="assessment-flags"><b>Parsing problems</b>{application.assessment.parse_warnings.map(item => <span key={item}>• {item}</span>)}</div>}
       </section>}
       <DecisionSummary applicationId={application.id} refreshKey={`${application.stage}:${interviews.length}`} />
+      <OfferPanel applicationId={application.id} stage={application.stage} onStageChange={stage => { setApplication(current => ({ ...current, stage })); setForm(current => current && ({ ...current, stage })); }} />
       <section className="panel candidate-interview-history"><div className="panel-heading"><div><div className="eyebrow">ROUND HISTORY · RECORDED OUTCOMES</div><h2>Interview rounds</h2></div><Link to={`/interviews?application=${application.id}`} className="text-link">Manage interviews →</Link></div>
         {!interviews.length ? <p className="muted">No interview rounds have been scheduled for this candidate.</p> : <div className="candidate-round-list">{interviews.map(item => <article key={item.id}><div><b>{item.round_name || item.interview_type}</b><small>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: item.timezone }).format(new Date(item.starts_at))} · {item.timezone}</small></div><span className={`badge status-${item.status}`}>{item.status.replaceAll("_", " ")}</span><span className={`badge outcome-${item.outcome}`}>{item.outcome.replaceAll("_", " ")}</span>{item.evaluation_notes && <p>{item.evaluation_notes}</p>}</article>)}</div>}
       </section>

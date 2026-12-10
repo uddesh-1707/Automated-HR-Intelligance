@@ -67,8 +67,8 @@ export default function PipelineInbox({ highlightPlanId = "", onBooked }) {
 
   if (error) return <section className="panel pipeline-inbox"><p role="alert">Could not load what is waiting for you: {error}</p></section>;
   if (!waiting) return null;
-  const { email_drafts: drafts, ready_for_offer: ready, not_selected: notSelected, jobs_filled: filled = [] } = waiting;
-  const total = plans.filter(plan => plan.status === "awaiting_confirmation").length + drafts.length + ready.length + notSelected.length + filled.length;
+  const { email_drafts: drafts, ready_for_offer: ready, not_selected: notSelected, jobs_filled: filled = [], offers = [] } = waiting;
+  const total = plans.filter(plan => plan.status === "awaiting_confirmation").length + drafts.length + ready.length + notSelected.length + filled.length + offers.length;
   if (!total && !plans.length) return null;
   return (
     <section className="panel pipeline-inbox" aria-labelledby="pipeline-inbox-title">
@@ -83,6 +83,9 @@ export default function PipelineInbox({ highlightPlanId = "", onBooked }) {
       ))}</div>}
       {drafts.length > 0 && <div className="pipeline-group"><h3>Emails to approve</h3>{drafts.map(item => (
         <div key={item.email_log_id} className="pipeline-item"><b>{item.candidate_name}</b> · {item.job_title}<p>{item.subject}</p><Link className="text-link" to={`/recruitment/${item.application_id}`}>Review and send →</Link></div>
+      ))}</div>}
+      {offers.length > 0 && <div className="pipeline-group"><h3>Offers</h3>{offers.map(item => (
+        <div key={item.offer_id} className="pipeline-item"><b>{item.candidate_name}</b> · {item.position_title}<p>{item.status_text}{item.automatic && item.status === "draft" ? ". Prepared after the last round: check it and send it for approval." : "."}</p><Link className="text-link" to={`/recruitment/${item.application_id}`}>Open the offer →</Link></div>
       ))}</div>}
       {ready.length > 0 && <div className="pipeline-group"><h3>Ready for an offer decision</h3>{ready.map(item => (
         <div key={item.application_id} className="pipeline-item"><b>{item.candidate_name}</b> · {item.job_title}<p>{item.status}</p><Link className="text-link" to={`/recruitment/${item.application_id}`}>Decide →</Link></div>

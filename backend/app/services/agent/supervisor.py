@@ -57,7 +57,9 @@ DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"(?:accept|apply|approve)\s+(?:all\s+)?(?:the\s+)?(?:screening\s+)?recommendations?|best match(?:es)?|"
         r"(?:re)?schedul\w*\b.{0,40}\b(?:interviews?|rounds?|tech(?:nical)?|candidates?)|"
         r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?|"
-        r"ready for (?:an? |the )?offer|offer decision|decision summary)\b|(?<!leave )(?<!my )\bapplications?\b|"
+        r"ready for (?:an? |the )?offer|offer decision|decision summary|offers? (?:letters?|status)|"
+        r"(?:send|resend|prepare|draft|create|make|extend|withdraw|revise)\s+(?:\w+\s+){0,2}(?:job\s+)?offers?|"
+        r"(?:accept\w*|declin\w*|answer\w*)\s+(?:the|our|my|his|her|their)\s+offer)\b|(?<!leave )(?<!my )\bapplications?\b|"
         # "publish" is about jobs unless the message names another area ("publish payslips", "the holiday list").
         r"\bpublish\w*\b(?!.*\b(?:polic\w*|pay ?slips?|payroll|salar\w*|holidays?|leaves?|attendance|documents?)\b)", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holidays?|time off|vacation|balance|cl|sl|el|casual|sick|earned|days? off|wfh|away|out of office|cancel)\b", re.I)),

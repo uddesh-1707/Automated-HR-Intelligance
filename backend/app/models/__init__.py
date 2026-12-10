@@ -42,6 +42,7 @@ AGENT_ACTIONS = "agent_actions"
 EMBEDDING_CACHE = "embedding_cache"  # text vectors by hash of (model, dimensions, version, text): resume chunks, JD criteria
 SHORTLIST_RUNS = "shortlist_runs"  # shortlists ranked in the background (queued -> running -> done | failed)
 PIPELINE_TASKS = "pipeline_tasks"  # next steps prepared after hiring events (services/pipeline_triggers.py)
+OFFERS = "offers"  # job offers: draft -> approval (admin) -> sent -> accepted / declined (services/offers.py)
 
 
 def new_id() -> str:
@@ -163,6 +164,12 @@ def create_indexes(db: Database) -> None:
                                     partialFilterExpression={"active": {"$eq": True}})
     db[SHORTLIST_RUNS].create_index([("status", 1), ("created_at", 1)])
     db[SHORTLIST_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)
+    # One open offer per application ("open" is dropped when an offer is withdrawn).
+    db[OFFERS].create_index("application_id", unique=True, name="one_open_offer_per_application",
+                            partialFilterExpression={"open": {"$eq": True}})
+    db[OFFERS].create_index("code", unique=True)
+    db[OFFERS].create_index("token_hash", sparse=True)
+    db[OFFERS].create_index([("status", 1), ("expires_at", 1)])
     db[PIPELINE_TASKS].create_index("key", unique=True)
     db[PIPELINE_TASKS].create_index([("status", 1), ("created_at", 1)])
     db[PIPELINE_TASKS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600, name="pipeline_tasks_ttl")

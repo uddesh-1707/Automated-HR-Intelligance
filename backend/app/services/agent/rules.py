@@ -577,12 +577,67 @@ def _decision_reply(turn: Turn, head: str) -> str:
             f"{result['rounds_passed']} of {result['rounds_total']} rounds passed{rating}.\n{rounds}\nNext: {result['next_step']}").strip()
 
 
+OFFER_SEND = re.compile(r"\b(?:send|resend|e-?mail)\b.{0,40}\boffer\b", re.I)
+OFFER_PREPARE = re.compile(r"\b(?:prepare|draft|create|make|start|extend|raise)\b.{0,40}\boffer\b", re.I)
+OFFER_STATUS = re.compile(r"\boffer status\b|\bstatus of\b.{0,30}\boffer\b|"
+                          r"\b(?:has|did)\b.+\b(?:accept|decline|answer|respond|reply|replied|sign)\w*\b.{0,25}\boffer\b", re.I)
+OFFER_NAME = re.compile(r"\b(?:to|for|of)\s+(?P<name>[^\W\d_][\w.'-]*(?:\s+(?!on\b|with\b|joining\b|from\b|by\b|starting\b|as\b)"
+                        r"[^\W\d_][\w.'-]*){0,3})", re.I)
+OFFER_SUBJECT = re.compile(r"^\s*(?:has|did)\s+(?P<name>[^\W\d_][\w.'-]*(?:\s+(?!accept|decline|answer|respond|reply|replied|sign)"
+                           r"[^\W\d_][\w.'-]*){0,3})", re.I)
+
+
+def offer_candidate_name(head: str) -> str | None:
+    """The candidate an offer request names: "send the offer to Asha", "has Asha accepted the offer"."""
+    if not (OFFER_SEND.search(head) or OFFER_PREPARE.search(head) or OFFER_STATUS.search(head)):
+        return None
+    match = OFFER_SUBJECT.search(head) or OFFER_NAME.search(head.split("offer", 1)[-1]) or OFFER_NAME.search(head)
+    name = match.group("name").strip() if match else None
+    return None if name and name.lower() in ("the", "an", "a", "her", "him", "them", "this", "that") else name
+
+
+def _offer_reply(turn: Turn, head: str) -> str | None:
+    ref = APPLICATION_ID.search(head)
+    name = ref.group(0) if ref else offer_candidate_name(head)
+    if OFFER_STATUS.search(head) and not OFFER_SEND.search(head) and not OFFER_PREPARE.search(head):
+        if not name:
+            return "Whose offer? For example \"offer status for Asha Patil\"."
+        result = turn.read("offer_status", {"candidate": name})
+        if result.get("matches"):
+            return f"{result['question']}\n{_applications_text(result['matches'])}"
+        offer = result.get("offer")
+        if not offer:
+            return f"{result['candidate']} has no offer yet. Next: {result['next_step']}"
+        deadline = ""
+        if offer["status"] == "sent" and offer.get("expires_at"):
+            deadline = f", open until {_ist_day(offer['expires_at'])}"
+        viewed = " The candidate has opened it." if offer["status"] == "sent" and offer.get("candidate_viewed") else ""
+        return (f"{result['candidate']}: offer {offer['code']} (version {offer['version']}) is {offer['status_text'].lower()}{deadline}."
+                f"{viewed} Next: {result['next_step']}")
+    if not name:
+        return "Which candidate? For example \"prepare an offer for Asha Patil\"."
+    if OFFER_SEND.search(head):
+        return proposal_reply(turn.propose("send_offer", {"candidate": name}))
+    args: dict = {"candidate": name}
+    dates = parse_dates(head, today_ist())
+    if dates:
+        args["joining_date"] = dates[0].isoformat()
+    return proposal_reply(turn.propose("prepare_offer", args))
+
+
+def _ist_day(value) -> str:
+    moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return moment.astimezone(IST).strftime("%d %b %Y") if moment.tzinfo else moment.strftime("%d %b %Y")
+
+
 def _rules_recruitment(turn: Turn, message: str) -> str:
     head = split_reason(message)[0].strip()
     lower = head.lower()
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
+    if (OFFER_SEND.search(head) or OFFER_PREPARE.search(head) or OFFER_STATUS.search(head)) and not DECISION.search(head):
+        return _offer_reply(turn, head)
     if DECISION.search(head):
         return _decision_reply(turn, head)
     scheduling = bool(SCHEDULING.search(head))

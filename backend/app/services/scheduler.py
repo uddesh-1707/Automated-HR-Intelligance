@@ -209,6 +209,7 @@ JOBS = (
     Job("shortlist_runs_recovery", timedelta(minutes=5), lambda db: _recover_shortlist_runs(db)),
     Job("pipeline_tasks", timedelta(minutes=1), lambda db: _run_pipeline_tasks(db)),
     Job("feedback_reminders", timedelta(minutes=30), lambda db: _feedback_reminders(db)),
+    Job("offer_expiry", timedelta(minutes=30), lambda db: _expire_offers(db)),
 )
 
 
@@ -216,6 +217,12 @@ def _recover_shortlist_runs(db: Database) -> dict[str, int]:
     from app.services.shortlist_runs import recover
 
     return recover(db)
+
+
+def _expire_offers(db: Database) -> int:
+    from app.services.offers import expire_offers
+
+    return expire_offers(db)
 
 
 def _feedback_reminders(db: Database) -> int:

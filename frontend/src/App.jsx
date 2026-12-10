@@ -12,6 +12,7 @@ import InterviewsPage from "./pages/InterviewsPage";
 import GoogleSetupPage from "./pages/GoogleSetupPage";
 import PublicApplyPage from "./pages/PublicApplyPage";
 import EvaluationPage from "./pages/EvaluationPage";
+import OfferPage from "./pages/OfferPage";
 import EmployeesPage from "./pages/EmployeesPage";
 import EmployeeDetailPage from "./pages/EmployeeDetailPage";
 import EmployeeLayout from "./components/EmployeeLayout";
@@ -41,6 +42,7 @@ export default function App() {
   const publicRoutes = [
     <Route key="apply" path="/apply/:publicToken" element={<PublicApplyPage />} />,
     <Route key="evaluate" path="/evaluate/:token" element={<EvaluationPage />} />,
+    <Route key="offer" path="/offer" element={<OfferPage />} />,
     // Works signed in or out: an admin may open the link to check it, and it never signs anyone in.
     <Route key="reset" path="/reset-password" element={<ResetPasswordPage />} />,
   ];

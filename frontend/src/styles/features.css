@@ -548,3 +548,24 @@ button.att-cell:hover { background: var(--surface-3); }
 .decision-summary blockquote span { color: var(--muted); font-size: 0.85em; }
 .decision-summary blockquote p { margin: 4px 0 0; }
 
+
+/* Offers */
+.offer-panel .offer-form { margin-top: 12px; }
+.offer-panel .offer-wide { grid-column: 1 / -1; }
+.offer-panel .offer-check { display: flex; align-items: center; gap: 8px; }
+.offer-panel .offer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.offer-panel .offer-answer { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); }
+.offer-panel .offer-answer-yes { border-color: var(--positive); }
+.offer-panel .offer-history { margin-top: 14px; color: var(--muted); }
+.offer-panel .offer-history ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.offer-panel .offer-history p { margin: 2px 0 0; }
+.offer-salary { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); }
+.offer-salary dl, .offer-terms { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 8px 0 0; }
+.offer-salary dt, .offer-terms dt { color: var(--muted); }
+.offer-salary dd, .offer-terms dd { margin: 0; font-family: var(--font-mono); }
+.offer-layout { max-width: 760px; }
+.offer-letter { display: grid; gap: 14px; }
+.offer-letter h1 { margin: 0; }
+.offer-letter .offer-notes p { white-space: pre-line; margin: 4px 0 0; }
+.offer-letter .offer-choice { display: flex; flex-wrap: wrap; gap: 18px; }
+.offer-letter .offer-choice label { display: flex; align-items: center; gap: 8px; }

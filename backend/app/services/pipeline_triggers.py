@@ -3,7 +3,8 @@
 Events and what they prepare (nothing here books, sends or rejects anything):
 
 - a round is **passed** and the job has a later round -> a scheduling plan for that round (HR confirms it to book);
-- the **last** round is passed -> HR is told the candidate is ready for an offer decision;
+- the **last** round is passed -> HR is told the candidate is ready for an offer decision, and an offer draft is
+  prepared from the job (no pay, nothing sent: an administrator sets the pay and approves; see services/offers.py);
 - a round is **failed** -> HR is told, and decides whether to reject (rejecting stays a person's decision);
 - an application is **rejected** -> a rejection email draft (HR approves it before it is sent);
 - a hire fills every **opening** of a published job -> HR is asked to close the job (closing stays HR's click).
@@ -226,12 +227,19 @@ def _ready_for_offer(db: Database, task: dict) -> dict:
     application, candidate, job = _context(db, task)
     if application is None or application.get("stage") in TERMINAL_STAGES | {"offer"}:
         return {"status": "skipped", "reason": "The application is closed or already at the offer stage."}
+    from app.services import offers  # offers imports the email helpers, which load slowly; only needed here
+
     name = candidate.get("name", "The candidate")
-    notify(db, _recipients(db, task, job), "pipeline_ready_for_offer", f"{name} passed every round",
-           f"{name} passed all interview rounds for {(job or {}).get('title', 'the job')} and is ready for an offer decision.",
+    recipients = _recipients(db, task, job)
+    # A draft from the job for HR to complete: no pay (an administrator sets it and approves), nothing sent.
+    offer_id = offers.prepare_automatic(db, application["_id"], recipients[0] if recipients else task["payload"].get("user_id"))
+    detail = (" An offer draft is ready: check the joining date and send it for approval (an administrator sets the pay)."
+              if offer_id else "")
+    notify(db, recipients, "pipeline_ready_for_offer", f"{name} passed every round",
+           f"{name} passed all interview rounds for {(job or {}).get('title', 'the job')} and is ready for an offer decision.{detail}",
            f"/recruitment/{application['_id']}")
-    _audit(db, "pipeline_ready_for_offer", task, job_id=application.get("job_id"))
-    return {"status": "done"}
+    _audit(db, "pipeline_ready_for_offer", task, job_id=application.get("job_id"), offer_id=offer_id)
+    return {"status": "done", "offer_id": offer_id}
 
 
 def _not_selected(db: Database, task: dict) -> dict:
@@ -322,6 +330,10 @@ def waiting_for_hr(db: Database, limit: int = 50) -> dict:
     jobs = {j["_id"]: j.get("title") for j in db[JOBS].find(
         {"_id": {"$in": list({a["job_id"] for a in applications.values()})}}, {"title": 1})}
 
+    from app.services import offers
+
+    with_offer = offers.open_offer_application_ids(db)
+
     def person(application_id: str) -> dict:
         application = applications.get(application_id) or {}
         return {"application_id": application_id, "candidate_name": candidates.get(application.get("candidate_id")),
@@ -339,7 +351,8 @@ def waiting_for_hr(db: Database, limit: int = 50) -> dict:
         "email_drafts": [{**person(d["application_id"]), "email_log_id": d["_id"], "email_type": d.get("email_type"),
                           "subject": d.get("subject"), "created_at": d.get("created_at")} for d in drafts],
         "ready_for_offer": [{**person(a["_id"]), "status": a.get("pipeline_status")} for a in decisions
-                            if a.get("pipeline_status", "").endswith("all configured rounds passed")],
+                            if a.get("pipeline_status", "").endswith("all configured rounds passed") and a["_id"] not in with_offer],
+        "offers": offers.waiting(db, limit),
         "not_selected": [{**person(a["_id"]), "status": a.get("pipeline_status")} for a in decisions
                          if a.get("pipeline_status", "").startswith("Not selected after ")],
     }

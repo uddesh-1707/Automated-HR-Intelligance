@@ -112,7 +112,9 @@ def test_passing_the_last_round_says_ready_for_an_offer_without_moving_the_stage
     assert len(note) == 1 and note[0]["link"] == f"/recruitment/{hiring['asha']}"
     assert db[APPLICATIONS].find_one({"_id": hiring["asha"]})["stage"] != "offer"
     waiting = client.get("/api/v1/recruitment/pipeline/waiting", headers=admin_headers).json()
-    assert [row["candidate_name"] for row in waiting["ready_for_offer"]] == ["Asha Patil"]
+    # Milestone 2: the trigger also prepares an offer draft (no pay, nothing sent), so Asha is listed under offers.
+    assert waiting["ready_for_offer"] == []
+    assert [(row["candidate_name"], row["status"], row["automatic"]) for row in waiting["offers"]] == [("Asha Patil", "draft", True)]
 
 
 def test_failing_a_round_asks_hr_and_never_rejects(client, admin_headers, hiring, db):
