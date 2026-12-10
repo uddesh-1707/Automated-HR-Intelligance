@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from pymongo.database import Database
 
-from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEWS, JOBS
+from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEWS, JOBS, OFFERS
 
 STAGES = ["needs_review", "screening", "interview", "offer", "hired", "rejected"]
 TOOL_DEFINITIONS = [
@@ -186,6 +186,9 @@ def check_stage_change(db: Database, application_id: str, stage: str) -> tuple[d
                 return None, {"error": f"Cannot move to {stage}: {round_item['name']} has no recorded Passed outcome."}
     if stage == application.get("stage"):
         return None, {"error": f"The application is already in {stage}."}
+    if stage == "hired" and db[OFFERS].find_one({"application_id": application["_id"], "status": "accepted", "employee_id": None}, {"_id": 1}):
+        return None, {"error": "This candidate accepted their offer: confirm the hire instead (\"confirm the hire of <name>\"), "
+                               "which also adds them to the employee directory and starts onboarding."}
     return application, None
 
 

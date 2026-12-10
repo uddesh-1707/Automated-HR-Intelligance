@@ -15,7 +15,8 @@ from app.services.agent.base import HR_ROLES
 from app.services.agent.turn import Turn
 from app.services.attendance import IST, today_ist
 
-REASON_SPLIT = re.compile(r"\b(?:because(?:\s+of)?\b|due\s+to\b|(?:reason|note)\s*:|as\b)\s*", re.I)
+# "as" starts a reason ("cancel it as I am unwell"), but not in "mark it as done" or "mark Asha as hired".
+REASON_SPLIT = re.compile(r"\b(?:because(?:\s+of)?\b|due\s+to\b|(?:reason|note)\s*:|as\b(?!\s+(?:done|complete[d]?|finished|hired)\b))\s*", re.I)
 
 
 def split_reason(message: str) -> tuple[str, str | None]:
@@ -123,10 +124,12 @@ def help_text(user: dict) -> str:
         return (leave + "headcount, find people in the directory and your unread notifications. "
                 + ("Reporting managers approve leave first; you handle escalations and overrides. " if user.get("role") != "recruiter" else "")
                 + "For recruitment I can list jobs, "
-                "summarize hiring, find candidates, shortlist, prepare interview schedules and change a candidate's stage. "
+                "summarize hiring, find candidates, shortlist, prepare interview schedules, prepare and send offers, confirm "
+                "hires and change a candidate's stage. I can also show onboarding checklists and what a new joiner still has to submit. "
                 "You confirm each change.")
     return ("I can help with your leave (balances, requests, applying or cancelling), attendance (today, this month, "
-            "check in or out), payslips, documents and notifications. Managers can review their team's leave. "
+            "check in or out), payslips, documents, your onboarding checklist and notifications. Managers can review their "
+            "team's leave and their new joiners' onboarding tasks. "
             "Try \"How many leaves do I have?\" or \"Apply CL tomorrow because of a family function\". "
             "Anything that changes a record waits for you to press Confirm.")
 
@@ -625,6 +628,21 @@ def _offer_reply(turn: Turn, head: str) -> str | None:
     return proposal_reply(turn.propose("prepare_offer", args))
 
 
+HIRE_WORDS = re.compile(r"\bconfirm\w*\s+(?:the\s+)?hir(?:e|ing)\b|^\s*(?:please\s+)?hire\b|\bconfirm\b.{1,60}'s\s+hire\b", re.I)
+_HIRE_NAME = r"[^\W\d_][\w.'-]*(?:\s+(?!and\b|as\b|for\b|with\b|from\b|today\b|now\b|please\b)[^\W\d_][\w.'-]*){0,3}"
+HIRE_NAME = re.compile(rf"\bconfirm\w*\s+(?:the\s+)?hir(?:e|ing)\s+(?:of\s+|for\s+)?(?P<a>{_HIRE_NAME})|"
+                       rf"\bconfirm\s+(?P<b>{_HIRE_NAME})'s\s+hire\b|^\s*(?:please\s+)?hire\s+(?P<c>{_HIRE_NAME})", re.I)
+
+
+def _hire_reply(turn: Turn, head: str) -> str:
+    ref = APPLICATION_ID.search(head)
+    found = HIRE_NAME.search(head)
+    name = ref.group(0) if ref else next((g for g in found.groups() if g), None) if found else None
+    if not name:
+        return "Whose hire? For example \"confirm the hire of Asha Patil\" (after they accepted the offer)."
+    return proposal_reply(turn.propose("confirm_hire", {"candidate": name}))
+
+
 def _ist_day(value) -> str:
     moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
     return moment.astimezone(IST).strftime("%d %b %Y") if moment.tzinfo else moment.strftime("%d %b %Y")
@@ -636,6 +654,8 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
+    if HIRE_WORDS.search(head):
+        return _hire_reply(turn, head)
     if (OFFER_SEND.search(head) or OFFER_PREPARE.search(head) or OFFER_STATUS.search(head)) and not DECISION.search(head):
         return _offer_reply(turn, head)
     if DECISION.search(head):
@@ -777,6 +797,88 @@ def rules_documents(turn: Turn, message: str, domain: str) -> str:
 
 def rules_recruitment(turn: Turn, message: str, domain: str) -> str:
     return _rules_recruitment(turn, message)
+
+
+ONBOARDING_DONE = re.compile(
+    r"\b(?:mark|tick)\s+(?P<a>.+?)\s+(?:task\s+)?(?:as\s+)?(?:done|complete[d]?|finished)\b|"
+    r"\bi(?:'ve|\s+have)?\s+(?:done|completed|finished|read)\s+(?P<b>.+?)(?:\s+task)?\s*[.!]?$|"
+    r"\b(?P<c>[\w ]{3,60}?)\s+(?:task\s+)?is\s+(?:done|complete|finished)\b", re.I)
+ONBOARDING_MISSING = re.compile(
+    r"\b(?:missing|still|yet|left|pending|remaining|outstanding)\b.{0,40}\b(?:documents?|docs?|submit|upload)\b|"
+    r"\b(?:documents?|docs?)\b.{0,30}\b(?:missing|still|left|remaining|outstanding)\b|"
+    r"\bwhat (?:else )?(?:do i|should i|must i) (?:still )?(?:need to |have to )?(?:submit|upload)\b", re.I)
+ONBOARDING_FOR = re.compile(r"\b(?:for|of)\s+(?P<name>[^\W\d_][\w.'-]*(?:\s+[^\W\d_][\w.'-]*){0,3})\s*[?.!]*\s*$", re.I)
+ONBOARDING_POSSESSIVE = re.compile(r"(?P<name>[^\W\d_][\w.-]*(?:\s+[^\W\d_][\w.-]*){0,3})'s\s+(?:onboarding|checklist|joining|documents?)",
+                                   re.I)
+NOT_A_NAME = re.compile(r"^(?:my\b.*|me|mine|myself|i|onboarding|the new joiners?|new joiners?|everyone|all|this week|today|"
+                        r"the checklist|checklist|joining)$", re.I)
+NAME_LEAD = {"what", "show", "is", "how", "where", "and", "so", "tell", "me", "about", "on", "for", "of", "done", "as", "the",
+             "to", "mark", "in", "at", "check", "see", "get", "status", "complete", "completed", "finished", "tick"}
+_NAME_TAIL = re.compile(r"\s+(?:onboarding|checklist|status|progress|documents?|tasks?)\b.*$", re.I)
+
+
+def _onboarding_name(text: str) -> str | None:
+    found = ONBOARDING_POSSESSIVE.search(text) or ONBOARDING_FOR.search(text)
+    if not found:
+        return None
+    words = _NAME_TAIL.sub("", found.group("name")).split()
+    while words and words[0].casefold() in NAME_LEAD:
+        words.pop(0)
+    name = " ".join(words)
+    return None if not name or NOT_A_NAME.match(name) else name
+
+
+def _due(task: dict) -> str:
+    when = date.fromisoformat(task["due_date"]).strftime("%d %b")
+    return f"due {when}" + (", overdue" if task.get("overdue") else "")
+
+
+def _onboarding_text(result: dict) -> str:
+    if "in_progress" in result:
+        if not result["in_progress"]:
+            return "No onboarding checklist is in progress."
+        rows = [f"- {row['employee_name']}, joining {date.fromisoformat(row['joining_date']).strftime('%d %b %Y')}: "
+                f"{row['progress']} done" + (f", {row['overdue']} overdue" if row["overdue"] else "")
+                + ("" if row["has_account"] else ", no account yet") for row in result["in_progress"]]
+        return f"Onboarding in progress ({result['total_in_progress']}):\n" + "\n".join(rows)
+    if "team" in result:
+        rows = []
+        for item in result["team"]:
+            tasks = "; ".join(f"{t['title']} ({_due(t)})" for t in item["your_tasks"]) or "nothing for you right now"
+            rows.append(f"- {item['employee_name']} ({item['progress']} done). Your tasks: {tasks}")
+        return "Your new joiners:\n" + "\n".join(rows)
+    who = "Your onboarding" if result.get("own") else f"{result['employee_name']}'s onboarding"
+    if result["status"] == "completed":
+        return f"{who} is complete ({result['progress']} tasks)."
+    lines = [f"- {t['title']} ({t['owner']}, {_due(t)})" + (" - you can mark it done" if t["you_can_tick"] else "")
+             for t in result["open_tasks"]]
+    overdue = f", {result['overdue']} overdue" if result["overdue"] else ""
+    return f"{who}: {result['progress']} tasks done{overdue}. Still open:\n" + "\n".join(lines)
+
+
+def rules_onboarding(turn: Turn, message: str, domain: str) -> str:
+    head = split_reason(message)[0].strip()
+    if not turn.user.get("employee_id") and turn.user.get("role") not in HR_ROLES:
+        return NOT_LINKED
+    done = ONBOARDING_DONE.search(head)
+    if done and turn.can("complete_onboarding_task"):
+        task = next(g for g in done.groups() if g)
+        name = _onboarding_name(task) or _onboarding_name(head)
+        task = re.sub(r"\s+(?:for|of)\s+.+$", "", task, flags=re.I)
+        task = re.sub(r"^(?:the|my)\s+|\s+task$", "", task.strip(), flags=re.I).strip()
+        args = {"task": task or head, **({"employee": name} if name else {})}
+        return proposal_reply(turn.propose("complete_onboarding_task", args))
+    name = _onboarding_name(head)
+    args = {"employee": name} if name else {}
+    if ONBOARDING_MISSING.search(head):
+        result = turn.read("missing_documents", args)
+        who = "You" if result["own"] else result["employee_name"]
+        if not result["documents"]:
+            return f"{who} have nothing left to submit." if result["own"] else f"{who} has nothing left to submit."
+        rows = [f"- {d['document']}: {d['state']} ({_due(d)})" for d in result["documents"]]
+        where = "\nUpload them on My documents." if result["own"] else ""
+        return f"Documents {'you' if result['own'] else result['employee_name']} still need to submit:\n" + "\n".join(rows) + where
+    return _onboarding_text(turn.read("onboarding_status", args))
 
 
 def rules_general(turn: Turn, message: str, domain: str) -> str:

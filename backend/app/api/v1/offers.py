@@ -6,7 +6,8 @@ from fastapi import APIRouter, Response
 from app.api.deps import AdminUser, HRUser
 from app.core.database import MongoDatabase
 from app.schemas.offers import OfferAnswer, OfferCreate, OfferNote, OfferReason, OfferToken, OfferUpdate
-from app.services import offers
+from app.schemas.onboarding import HireRequest
+from app.services import hiring, offers
 
 router = APIRouter()
 public_router = APIRouter()
@@ -89,3 +90,9 @@ def withdraw_offer(offer_id: str, data: OfferReason, db: MongoDatabase, user: HR
 @router.get("/{offer_id}/letter")
 def offer_letter(offer_id: str, db: MongoDatabase, user: AdminUser) -> Response:
     return _pdf(*offers.letter(db, offer_id, user))
+
+
+@router.post("/{offer_id}/hire", status_code=201)
+def confirm_hire(offer_id: str, data: HireRequest, db: MongoDatabase, user: HRUser) -> dict:
+    """The accepted offer becomes an employee record, a filed letter, an onboarding checklist and an invitation."""
+    return hiring.confirm_hire(db, offer_id, data, user)

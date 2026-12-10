@@ -30,6 +30,8 @@ SCOPES = {
     "recruitment": "hiring: jobs and job postings, candidates, applicants, applications and their stages (shortlisting, "
                    "screening, moving or REJECTING a candidate or application, offers, hiring), resumes, match scores, "
                    "interviews and scheduling, candidate emails",
+    "onboarding": "onboarding checklists for new joiners: what a new joiner still has to submit or do, account set-up, "
+                  "induction, HR/IT/manager joining tasks and marking them done",
     "general": "greetings, notifications, questions about what the assistant can do, and anything that fits no other area",
 }
 

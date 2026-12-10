@@ -51,6 +51,11 @@ LLM_HIDDEN_KEYS = frozenset({"reason", "note", "body", "feedback", "parsed_resum
                              "excerpt", "explanation", "evaluation_notes", "notes"})
 
 DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("onboarding", re.compile(
+        r"\b(onboard\w*|checklists?|new joiners?|joining (?:tasks?|formalities|checklist)|induction|first[- ]week plan|"
+        r"30[- ]day check[- ]?in)\b|\b(?:still|yet)\s+(?:need|have|got)\s+to\s+(?:submit|upload)\b|"
+        r"\bmissing documents?\b|\bdocuments?\s+(?:are\s+)?(?:still\s+)?missing\b|"
+        r"\btasks?\s+(?:as\s+|is\s+)?(?:done|complete[d]?|finished)\b", re.I)),
     ("recruitment", re.compile(
         r"\b(candidates?|resumes?|cvs?|applicants?|jobs?(?! titles?\b)|openings?|postings?|vacanc(y|ies)|"
         r"interviews?|interviewers?|(?:interview|technical|tech|hr|coding|final|manager|design)\s+rounds?|shortlist\w*|hiring|recruit\w*|pipeline|(?:new|open|vacant) positions?|screening\s+(?:results?|recommendations?|ranking|scores?|list)|"
@@ -59,7 +64,8 @@ DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?|"
         r"ready for (?:an? |the )?offer|offer decision|decision summary|offers? (?:letters?|status)|"
         r"(?:send|resend|prepare|draft|create|make|extend|withdraw|revise)\s+(?:\w+\s+){0,2}(?:job\s+)?offers?|"
-        r"(?:accept\w*|declin\w*|answer\w*)\s+(?:the|our|my|his|her|their)\s+offer)\b|(?<!leave )(?<!my )\bapplications?\b|"
+        r"(?:accept\w*|declin\w*|answer\w*)\s+(?:the|our|my|his|her|their)\s+offer|confirm\w*\s+(?:the\s+)?hir(?:e|ing)|"
+        r"hire\s+(?!date)[^\W\d_]\w+)\b|(?<!leave )(?<!my )\bapplications?\b|"
         # "publish" is about jobs unless the message names another area ("publish payslips", "the holiday list").
         r"\bpublish\w*\b(?!.*\b(?:polic\w*|pay ?slips?|payroll|salar\w*|holidays?|leaves?|attendance|documents?)\b)", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holidays?|time off|vacation|balance|cl|sl|el|casual|sick|earned|days? off|wfh|away|out of office|cancel)\b", re.I)),
@@ -158,7 +164,7 @@ PART_NOTE = ("{request}\n\n(This is one part of the person's message: \"{message
              "specialists answer the rest.)")
 # The specialist's own name for the domain it answers when the router picked it (rules_time reads leave vs attendance).
 SPECIALIST_DOMAIN = {"time": "leave", "people": "people", "payroll": "payroll", "documents": "documents",
-                     "recruitment": "recruitment", "general": "general"}
+                     "recruitment": "recruitment", "onboarding": "onboarding", "general": "general"}
 
 
 class Handoff:

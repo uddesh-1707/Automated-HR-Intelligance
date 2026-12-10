@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import OfferPanel from "./OfferPanel";
 
@@ -54,5 +55,33 @@ describe("Offer panel", () => {
     await waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledWith("/offers/offer-1", { method: "PATCH", body: { annual_ctc: 1500000 } }));
     expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send back" })).toBeTruthy();
+  });
+
+  it("confirms the hire of an accepted offer with the department and manager HR picks, and shows the sign-up link once", async () => {
+    const accepted = { ...draft, status: "accepted", status_text: "Accepted", pay_set: true, response: { decision: "accept", signed_name: "Asha Patil" },
+      responded_at: "2026-12-11T10:00:00Z" };
+    const onStageChange = vi.fn();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mocks.apiRequest.mockImplementation((path, options) => {
+      if (path === "/offers/application/app-1") return Promise.resolve({ offer: accepted });
+      if (path === "/employees/departments") return Promise.resolve([{ id: "d-1", name: "Engineering" }, { id: "d-2", name: "Finance" }]);
+      if (path.startsWith("/employees?")) return Promise.resolve({ items: [{ id: "e-9", full_name: "Mira Shah", designation: "Lead", status: "active" }] });
+      if (path === "/offers/offer-1/hire") return Promise.resolve({ employee_id: "e-10", employee_code: "EMP-0010", employee_name: "Asha Patil",
+        onboarding_id: "o-1", warnings: [], invite: { signup_url: "http://x/signup?invite=abc", email: "asha@example.com", emailed: true } });
+      if (path === "/offers/offer-1") return Promise.resolve({ ...accepted, employee_id: "e-10", hired_at: "2026-12-11T11:00:00Z" });
+      return Promise.reject(new Error(`unexpected ${path} ${options?.method}`));
+    });
+    render(<MemoryRouter><OfferPanel applicationId="app-1" stage="offer" onStageChange={onStageChange} /></MemoryRouter>);
+    const department = await screen.findByLabelText("Department", { selector: "select" });
+    await waitFor(() => expect(department.value).toBe("d-1"));  // matched from the offer's department
+    await screen.findByRole("option", { name: "Mira Shah · Lead" });
+    fireEvent.change(screen.getByLabelText("Reporting manager"), { target: { value: "e-9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm hire" }));
+    await waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledWith("/offers/offer-1/hire", { method: "POST",
+      body: { department_id: "d-1", manager_id: "e-9", invite: true } }));
+    expect(await screen.findByText("Hired as EMP-0010.")).toBeTruthy();
+    expect(screen.getByLabelText("Invitation link").textContent).toBe("http://x/signup?invite=abc");
+    expect(screen.getByRole("link", { name: "Onboarding checklist →" }).getAttribute("href")).toBe("/onboarding?employee=e-10");
+    expect(onStageChange).toHaveBeenCalledWith("hired");
   });
 });

@@ -244,7 +244,36 @@ def upload(
     if doc["status"] == "verified":
         _supersede(db, doc)
     _audit(db, "document_uploaded", user, employee_id=employee_id, document_id=doc_id, type=type_code, by_employee=by_employee)
+    _onboarding_changed(db, employee_id)
     return _serialize(db, [doc])[0]
+
+
+def file_system_document(db: Database, *, employee_id: str, type_code: str, title: str, filename: str, content: bytes,
+                         user_id: str | None, source: str) -> str:
+    """File a document the system produced (the accepted offer letter at hire), verified, without the uploader role check.
+
+    Only for files the app made itself: callers decide who may cause it (confirming a hire is HR's step).
+    """
+    _employee_or_404(db, employee_id)
+    _type_or_422(type_code)
+    original, extension, content_type = validate_file(filename, content)
+    now, doc_id = _now(), new_id()
+    doc = {
+        "_id": doc_id, "group_id": doc_id, "version": 1, "employee_id": employee_id, "type": type_code, "title": title[:160],
+        "file": _store(content, extension, original, content_type), "status": "verified", "issued_on": now.date().isoformat(),
+        "expires_on": None, "replaces_id": None, "uploaded_by": user_id, "uploaded_by_employee": False, "uploaded_at": now,
+        "reviewed_by": user_id, "reviewed_at": now, "source": source,
+    }
+    db[EMPLOYEE_DOCUMENTS].insert_one(doc)
+    db[AUDIT_LOGS].insert_one({"event": "document_uploaded", "user_id": user_id, "employee_id": employee_id, "document_id": doc_id,
+                               "type": type_code, "by_employee": False, "source": source, "created_at": now})
+    return doc_id
+
+
+def _onboarding_changed(db: Database, employee_id: str) -> None:
+    from app.services import onboarding  # imported here: onboarding is optional for documents and must never block them
+
+    onboarding.refresh_for_employee(db, employee_id)
 
 
 def _query(
@@ -338,6 +367,7 @@ def review(db: Database, user: dict, document_id: str, decision: str, note: str 
     if decision == "verify":
         _supersede(db, updated)
     _audit(db, f"document_{'verified' if decision == 'verify' else 'rejected'}", user, employee_id=doc["employee_id"], document_id=document_id)
+    _onboarding_changed(db, doc["employee_id"])
     return _serialize(db, [updated])[0]
 
 
@@ -351,6 +381,7 @@ def archive(db: Database, user: dict, document_id: str, reason: str) -> Document
     if updated is None:
         raise HTTPException(status_code=409, detail="This document is already archived or replaced.")
     _audit(db, "document_archived", user, employee_id=doc["employee_id"], document_id=document_id)
+    _onboarding_changed(db, doc["employee_id"])
     return _serialize(db, [updated])[0]
 
 
@@ -403,6 +434,7 @@ def withdraw_own(db: Database, user: dict, document_id: str) -> DocumentRead:
     if updated is None:
         raise HTTPException(status_code=409, detail="Only your own uploads that are waiting or were rejected can be withdrawn. Ask HR to archive others.")
     _audit(db, "document_withdrawn", user, employee_id=doc["employee_id"], document_id=document_id)
+    _onboarding_changed(db, doc["employee_id"])
     return _serialize(db, [updated])[0]
 
 

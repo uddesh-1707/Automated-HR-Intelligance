@@ -43,6 +43,8 @@ EMBEDDING_CACHE = "embedding_cache"  # text vectors by hash of (model, dimension
 SHORTLIST_RUNS = "shortlist_runs"  # shortlists ranked in the background (queued -> running -> done | failed)
 PIPELINE_TASKS = "pipeline_tasks"  # next steps prepared after hiring events (services/pipeline_triggers.py)
 OFFERS = "offers"  # job offers: draft -> approval (admin) -> sent -> accepted / declined (services/offers.py)
+ONBOARDINGS = "onboardings"  # one onboarding checklist per new joiner (services/onboarding.py)
+ONBOARDING_TEMPLATES = "onboarding_templates"  # checklist templates: "default" plus one per department
 
 
 def new_id() -> str:
@@ -170,6 +172,11 @@ def create_indexes(db: Database) -> None:
     db[OFFERS].create_index("code", unique=True)
     db[OFFERS].create_index("token_hash", sparse=True)
     db[OFFERS].create_index([("status", 1), ("expires_at", 1)])
+    db[OFFERS].create_index("employee_id", sparse=True)
+    db[ONBOARDINGS].create_index("employee_id", unique=True)
+    db[ONBOARDINGS].create_index([("status", 1), ("joining_date", 1)])
+    db[ONBOARDING_TEMPLATES].create_index("department_id", unique=True, name="one_template_per_department",
+                                          partialFilterExpression={"department_id": {"$type": "string"}})
     db[PIPELINE_TASKS].create_index("key", unique=True)
     db[PIPELINE_TASKS].create_index([("status", 1), ("created_at", 1)])
     db[PIPELINE_TASKS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600, name="pipeline_tasks_ttl")

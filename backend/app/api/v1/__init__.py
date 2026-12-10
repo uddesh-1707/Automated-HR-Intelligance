@@ -13,6 +13,8 @@ from app.api.v1.leave import router as leave_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.offers import public_router as offer_links_router
 from app.api.v1.offers import router as offers_router
+from app.api.v1.onboarding import me_router as my_onboarding_router
+from app.api.v1.onboarding import router as onboarding_router
 from app.api.v1.payroll import router as payroll_router
 from app.api.v1.recruitment import router as recruitment_router
 from app.api.v1.self_service import router as self_service_router
@@ -33,4 +35,6 @@ api_router.include_router(evaluations_router, prefix="/evaluations", tags=["inte
 api_router.include_router(interviews_router, prefix="/interviews", tags=["interviews"])
 api_router.include_router(offers_router, prefix="/offers", tags=["offers"])
 api_router.include_router(offer_links_router, prefix="/public/offers", tags=["offers (candidate link)"])
+api_router.include_router(onboarding_router, prefix="/onboarding", tags=["onboarding"])
+api_router.include_router(my_onboarding_router, prefix="/me/onboarding", tags=["employee self-service"])
 api_router.include_router(interview_workflow_router, prefix="/interviews", tags=["interview workflow"])

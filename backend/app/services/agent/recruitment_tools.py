@@ -429,6 +429,49 @@ def send_offer(db: Database, user: dict, args: CandidateArgs) -> dict:
             "expires_at": sent.get("expires_at"), "note": sent.get("email_note")}
 
 
+def _accepted_offer(db: Database, text: str) -> dict:
+    application_id, several = _find_application(db, text)
+    if several:
+        listed = "; ".join(f"{row['candidate_name']} ({row.get('job_title')}, ref {row['application_id']})" for row in several["matches"])
+        raise HTTPException(status_code=409, detail=f"{several['question']} {listed}. Say the application ref.")
+    offer = db[OFFERS].find_one({"application_id": application_id}, sort=[("created_at", -1)])
+    if offer is None:
+        raise HTTPException(status_code=404, detail="That candidate has no offer. Prepare and send one first.")
+    if offer.get("employee_id"):
+        raise HTTPException(status_code=409, detail="This hire is already confirmed: they are in the employee directory.")
+    if offer["status"] != "accepted":
+        raise HTTPException(status_code=409, detail=f"The hire can't be confirmed yet: the offer is {offers_service.STATUS_TEXT[offer['status']].lower()}.")
+    return offer
+
+
+def prepare_confirm_hire(db: Database, user: dict, args: CandidateArgs) -> CandidateArgs:
+    return args.model_copy(update={"candidate": _accepted_offer(db, args.candidate)["application_id"]})
+
+
+def summarize_confirm_hire(db: Database, user: dict, args: CandidateArgs) -> str:
+    offer = _accepted_offer(db, args.candidate)
+    application = db[APPLICATIONS].find_one({"_id": offer["application_id"]})
+    joining = date.fromisoformat(offer["joining_date"]).strftime("%d %b %Y")
+    return (f"Confirm the hire of {_application_label(db, application)}: add them to the employee directory as "
+            f"{offer['position_title']} joining {joining}, with the pay the administrator approved, file the signed offer letter, "
+            "start their onboarding checklist and email them a link to set up their account.")
+
+
+def confirm_hire(db: Database, user: dict, args: CandidateArgs) -> dict:
+    from app.schemas.onboarding import HireRequest
+    from app.services import hiring
+
+    result = hiring.confirm_hire(db, _accepted_offer(db, args.candidate)["_id"], HireRequest(), user)
+    emailed = bool((result.get("invite") or {}).get("emailed"))
+    note = (f"{result['employee_name']} is in the directory as {result['employee_code']}."
+            + (" Onboarding checklist started." if result["onboarding_id"] else "")
+            + (" Sign-up link emailed." if emailed else " Share the sign-up link from their employee page." if result.get("invite") else "")
+            + "".join(f" {warning}" for warning in result["warnings"]))
+    return {"employee_code": result["employee_code"], "employee_name": result["employee_name"],
+            "onboarding_started": bool(result["onboarding_id"]), "invitation_emailed": emailed, "warnings": result["warnings"],
+            "note": note}
+
+
 def interview_outcomes(db: Database, user: dict, args: OutcomeArgs) -> dict:
     job = _job(db, args.job)
     payload = {"job_id": job["_id"], "round_name": args.round_name, "outcome": args.outcome}
@@ -731,6 +774,12 @@ def guard_send_offer(args: CandidateArgs, message: str) -> str | None:
     return None
 
 
+def guard_confirm_hire(args: CandidateArgs, message: str) -> str | None:
+    if not _said(message, r"\b(hire|hired|hiring|onboard\w*)\b"):
+        return "Ask for it explicitly, for example \"confirm the hire of Asha Patil\"."
+    return None
+
+
 def guard_email(args: EmailDraftArgs, message: str) -> str | None:
     if not _said(message, r"\b(e-?mails?|mail|write|draft|message|letter)\b"):
         return "Ask for the email explicitly, for example \"draft a rejection email for <name>\"."
@@ -806,6 +855,10 @@ RECRUITMENT_TOOLS = [
     Tool("send_offer", "recruitment", "Propose emailing an approved offer to the candidate with a one-time link to read and "
          "accept or decline it (again with a new link if it was already sent). Needs confirmation.", HR, "write", CandidateArgs,
          send_offer, summarize_send_offer, prepare=prepare_send_offer, guard=guard_send_offer),
+    Tool("confirm_hire", "recruitment", "Propose confirming the hire of a candidate who accepted their offer: adds them to the "
+         "employee directory from the candidate and the offer (no retyping; the approved pay is copied, never shown), files "
+         "the signed letter, starts the onboarding checklist and emails a sign-up link. Needs confirmation.", HR, "write",
+         CandidateArgs, confirm_hire, summarize_confirm_hire, prepare=prepare_confirm_hire, guard=guard_confirm_hire),
     Tool("screening_results", "recruitment", "Automatic screening of a job's applicants, best match first: match %, the "
          "recommendation (shortlist, review, not a fit), stage, and whether the job's auto-screen rule moved them. Use it for "
          "\"who should I shortlist\", match scores and recommendations.", HR, "read", ScreeningArgs, screening_results),

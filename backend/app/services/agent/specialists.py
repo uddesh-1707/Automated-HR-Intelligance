@@ -11,6 +11,7 @@ rules handler that answers its common questions without an LLM. A turn runs with
 | payroll      | payroll                | everyone (own payslips; HR is pointed to the Payroll page) |
 | documents    | documents              | everyone            |
 | recruitment  | recruitment            | admin, hr_manager, recruiter |
+| onboarding   | onboarding             | everyone (own checklist; managers their new joiners; HR all) |
 | general      | every tool you may use | everyone (greetings, notifications, unrouted questions) |
 """
 
@@ -70,13 +71,19 @@ SPECIALISTS: dict[str, Specialist] = {spec.name: spec for spec in [
                "decides the offer (set_application_stage). Never invent interviewers, notes or outcomes. "
                "Candidate emails "
                "must not mention internal scores, rankings or HR notes.", rules.rules_recruitment),
+    Specialist("onboarding", "Onboarding", frozenset({"onboarding"}), EVERYONE,
+               "You are the Onboarding specialist: new joiners' onboarding checklists (documents to submit, account set-up, "
+               "and HR, IT and manager tasks with due dates). A new joiner sees their own checklist, a manager their new "
+               "joiners', HR everyone's. Document tasks are done when HR verifies the uploaded document and the account task "
+               "when the new joiner signs up: never offer to tick those. Hiring someone is the Recruitment specialist's job.",
+               rules.rules_onboarding),
     Specialist("general", "General", None, EVERYONE,
                "You are the general HR assistant: notifications and questions that don't belong to one area.", rules.rules_general),
 ]}
 
 DOMAIN_SPECIALIST = {
     "leave": "time", "attendance": "time", "people": "people", "payroll": "payroll", "documents": "documents",
-    "recruitment": "recruitment", "notifications": "general", "general": "general",
+    "recruitment": "recruitment", "onboarding": "onboarding", "notifications": "general", "general": "general",
 }
 
 

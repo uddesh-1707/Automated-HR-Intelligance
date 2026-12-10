@@ -124,6 +124,13 @@ EMPLOYEE = [
     ("manager", "approve leave {leave}", "time", "decide_leave"),
     ("manager", "how many leaves do I have", "time", "my_leave_balances"),
     ("manager", "check in", "time", "check_in"),
+    # Onboarding (milestone 3): the new joiner's own checklist and documents; a manager's new joiners.
+    ("employee", "what do I still need to submit?", "onboarding", "missing_documents"),
+    ("employee", "which documents are still missing for my onboarding", "onboarding", "missing_documents"),
+    ("employee", "show my onboarding checklist", "onboarding", "onboarding_status"),
+    ("employee", "how is my onboarding going", "onboarding", "onboarding_status"),
+    ("employee", "mark the handbook task as done on my onboarding", "onboarding", "complete_onboarding_task"),
+    ("manager", "onboarding tasks for my new joiners", "onboarding", "onboarding_status"),
 ]
 
 HR_COMMON = [
@@ -205,6 +212,13 @@ HR_COMMON = [
     ("offer status for Pallavi", "recruitment", "offer_status"),
     ("has Pallavi accepted the offer?", "recruitment", "offer_status"),
     ("did Pallavi decline the offer", "recruitment", "offer_status"),
+    # Hire and onboarding (milestone 3)
+    ("confirm the hire of Pallavi Ranamale", "recruitment", "confirm_hire"),
+    ("hire Pallavi", "recruitment", "confirm_hire"),
+    ("onboarding status for Ravi Kumar", "onboarding", "onboarding_status"),
+    ("who is onboarding right now", "onboarding", "onboarding_status"),
+    ("what documents are still missing for Ravi Kumar", "onboarding", "missing_documents"),
+    ("mark induction as done on Ravi Kumar's onboarding checklist", "onboarding", "complete_onboarding_task"),
     ("interview outcomes for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("who passed the technical interview for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("interview feedback for Workflow Engineer", "recruitment", "interview_outcomes"),

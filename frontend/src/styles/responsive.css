@@ -133,3 +133,11 @@
 @media (max-width: 640px) {
   .agent-round-edit { grid-template-columns: 1fr; }
 }
+
+/* Onboarding: task rows stack on narrow screens. */
+@media (max-width: 760px) {
+  .onboarding-task { grid-template-columns: 1fr; gap: 6px; }
+  .onboarding-task-actions { justify-content: flex-start; }
+  .onboarding-template-tasks thead { display: none; }
+  .onboarding-template-tasks tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
+}

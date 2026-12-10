@@ -669,9 +669,9 @@ def test_a_specialist_asks_others_for_facts_and_continues(client, admin_headers,
     assert reply["specialist"] == "recruitment" and reply["consulted"] == ["time", "people"]
     assert "Dev Patel" in reply["reply"]
     assert [c["name"] for c in reply["tool_calls"]] == ["on_leave_between", "search_people"]
-    # Recruitment may ask Time and People (never itself or General).
+    # Recruitment may ask Time and People (never itself or General); Onboarding joined the list in milestone 3.
     ask = next(t for t in fake.calls[0]["schemas"] if t["function"]["name"] == "ask_specialist")
-    assert set(ask["function"]["parameters"]["properties"]["specialist"]["enum"]) == {"time", "people", "payroll", "documents"}
+    assert set(ask["function"]["parameters"]["properties"]["specialist"]["enum"]) == {"time", "people", "payroll", "documents", "onboarding"}
     # The asked specialist works with its own read-only tools, knows who is asking, and can't ask or hand on in turn.
     time_call = fake.calls[1]
     assert "on_leave_between" in _tools_of(time_call)

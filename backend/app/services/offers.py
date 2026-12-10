@@ -558,13 +558,16 @@ def prepare_automatic(db: Database, application_id: str, user_id: str | None) ->
 
 
 def waiting(db: Database, limit: int = 50) -> list[dict]:
-    """Offers waiting for a person (not the candidate): drafts, approvals, ready to send, declined or expired."""
-    offers = list(db[OFFERS].find({"status": {"$in": ["draft", "pending_approval", "approved", "declined", "expired"]}},
+    """Offers waiting for a person (not the candidate): drafts, approvals, ready to send, declined, expired, or accepted
+    and not yet turned into a hire."""
+    offers = list(db[OFFERS].find({"$or": [{"status": {"$in": ["draft", "pending_approval", "approved", "declined", "expired"]}},
+                                           {"status": "accepted", "employee_id": None}]},
                                   {"application_id": 1, "candidate_id": 1, "job_id": 1, "status": 1, "automatic": 1,
                                    "position_title": 1, "updated_at": 1}).sort("updated_at", -1).limit(limit))
     names = {c["_id"]: c.get("name") for c in db[CANDIDATES].find({"_id": {"$in": [o["candidate_id"] for o in offers]}}, {"name": 1})}
     return [{"offer_id": o["_id"], "application_id": o["application_id"], "candidate_name": names.get(o["candidate_id"]),
-             "position_title": o.get("position_title"), "status": o["status"], "status_text": STATUS_TEXT[o["status"]],
+             "position_title": o.get("position_title"), "status": o["status"],
+             "status_text": "Accepted: confirm the hire" if o["status"] == "accepted" else STATUS_TEXT[o["status"]],
              "automatic": bool(o.get("automatic")), "updated_at": o.get("updated_at")} for o in offers]
 
 

@@ -9,9 +9,9 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 | Area | State | Notes |
 |---|---|---|
 | Employees, attendance, leave, payroll, documents, self-service | **In daily use** | Leave has a real approval chain (manager → skip-level → HR, escalation, delegation, overrides). Payroll is Indian rules, admin-only. Gaps: overtime, cloud storage, performance pages. |
-| Recruitment (feature 2) | **Mostly done** | Jobs drafted and published from chat, AI screening, background shortlists, interview rounds, scheduling and outcomes from chat. Missing: **offers and onboarding**. |
+| Recruitment (feature 2) | **Mostly done** | Jobs drafted and published from chat, AI screening, background shortlists, interview rounds, scheduling and outcomes from chat. Offers (Milestone 2) and hire + onboarding (Milestone 3) done 2026-12-10. Missing: candidate status page and funnel analytics (Milestone 4). |
 | AI resume screening (feature 10) | **Done, needs tuning** | Parsing works on PDF/DOCX/TXT; AI insights work; semantic matching tested live with Pinecone (2026-12-10). Experience years are rarely read from real resumes (see "Next"). |
-| HR assistant / multi-agent (feature 11) | **Core done** | Missing the **Policy specialist (RAG)**, and the Performance, Onboarding and Analytics specialists that come with their modules. |
+| HR assistant / multi-agent (feature 11) | **Core done** | Onboarding specialist done (Milestone 3). Missing the **Policy specialist (RAG)**, and the Performance and Analytics specialists that come with their modules. |
 | Performance (6), analytics (9), overtime (part of 3) | **Not started** | Phases 3 and 5. |
 | Cloud storage, compliance agent, payroll agent, MCP | **Not started** | Phases 6 and 7. |
 
@@ -45,16 +45,16 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 | 4. Communication | Drafts emails; **a rejection prepares its email (trigger, done)** | Approves each email | Built, with cancellation emails; **candidate status page: Milestone 4** |
 | 5. Interviews | Finds interviewers, avoids their leave, plans slots, Zoom links; **a pass prepares the next round's plan (trigger, done)**; feedback reminders; decision summary | Confirms plans; records pass / fail | Built, with feedback reminders, the decision summary and the A→B→A fix |
 | 6. Offer | Fills the offer from job and candidate, salary breakdown, PDF, expiry; last round passed → "ready for an offer" and an offer draft (trigger) | Admin sets the pay and approves; HR sends; candidate accepts or declines by link | **Built** (Milestone 2, 2026-12-10) |
-| 7. Hire | Creates the employee from the candidate, links records, marks the opening filled, sends the account invitation | Confirms the hire | **Not started** (Milestone 3) |
-| 8. Onboarding | Checklist per department, owners and due dates, reminders, progress | Task owners mark done; HR verifies documents | **Not started** (Milestone 3) |
+| 7. Hire | Creates the employee from the candidate, links records, marks the opening filled, sends the account invitation | Confirms the hire (department, manager, invite) | **Built** (Milestone 3, 2026-12-10): pay copied from the approved offer, signed letter filed as an admin-only document, application `hired`, openings check |
+| 8. Onboarding | Checklist per department, owners and due dates, reminders, progress | Task owners mark done; HR verifies documents | **Built** (Milestone 3, 2026-12-10): default and per-department templates, documents and account tasks tick themselves, reminders job, HR page, new joiner's page with uploads, manager tasks, Onboarding specialist |
 | 9. Close the loop | Funnel analytics (time to hire, conversion, acceptance, source) | — | **Not started** (Milestone 4) |
 
-**Triggers** (`services/pipeline_triggers.py`): round passed → next round's plan (HR confirms); last round passed → "ready for an offer" (→ offer draft in Milestone 2); round failed → HR is asked (rejecting stays HR's decision); rejected → rejection email draft (HR approves); offer accepted → hire and onboarding checklist (Milestone 3); every opening filled → close the job and draft rejections for the rest (Milestone 3). HR sees everything prepared in **Waiting for you** on the Interviews page and in notifications.
+**Triggers** (`services/pipeline_triggers.py`): round passed → next round's plan (HR confirms); last round passed → "ready for an offer" (→ offer draft in Milestone 2); round failed → HR is asked (rejecting stays HR's decision); rejected → rejection email draft (HR approves); offer accepted → "confirm the hire" in Waiting for you (HR confirms; the hire creates the employee and starts the checklist, Milestone 3); every opening filled → HR is told and closes the job (drafting rejections for the remaining applicants is not built yet). HR sees everything prepared in **Waiting for you** on the Interviews page and in notifications.
 
 **Milestones:**
 1. ~~**Fill the gaps in stages 1–5 and add triggers**~~ (M). **Done 2026-12-10:** the trigger service and its triggers, "Waiting for you", rejection drafts, openings and "every opening filled", cancellation emails, feedback reminders, the decision summary (page, API and assistant), the A→B→A reschedule email, stale shortlist rows, HR's corrections surviving re-matching; "application received" already existed. Left for later in stage 2: repeat applicants, consent and retention (DPDP), OCR.
 2. ~~**Offers**~~ (M). **Done 2026-12-10:** offer from the application (also drafted automatically after the last round), admin-only pay with the salary breakdown from `payroll_rules.py`, admin approval and send back, letter PDF, one-time candidate link to accept or decline, expiry job, revisions, withdrawal, resend; assistant tools `offer_status`, `prepare_offer`, `send_offer`. Filing the accepted letter in documents waits for Milestone 3 (it needs the employee record).
-3. **Hire → employee + onboarding** (L): employee record from the candidate without retyping, checklist templates, Onboarding specialist, new joiner's own list.
+3. ~~**Hire → employee + onboarding**~~ (L). **Done 2026-12-10:** `POST /offers/{id}/hire` (HR) creates the employee from the candidate and the accepted offer (approved pay copied, never retyped or shown to non-admins), files the signed letter as an admin-only `OFFER_LETTER`, moves the application to hired, starts the onboarding checklist and emails a sign-up link; checklists from a default template or one per department (documents, account set-up, HR, IT and manager tasks with due dates), document and account tasks complete themselves, reminders job, HR Onboarding page with the template editor, the new joiner's page (with document uploads) and their manager's tasks; Onboarding specialist (`onboarding_status`, `missing_documents`, `complete_onboarding_task`) and Recruitment's `confirm_hire`. IT has no role of its own yet: HR ticks IT tasks.
 4. **Candidate status page + funnel analytics** (S–M).
 5. **End-to-end check** (S): one smoke test from job to completed onboarding, by screens and by assistant, and a browser check.
 
@@ -102,7 +102,7 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
 |---|---|---|
 | Coordinator | `agent/supervisor.py` + `agent/router.py`: the AI model picks the specialist from the conversation (keyword rules as the fallback); handoffs; splits a request across up to 3 specialists | Add specialists in later phases |
 | Recruitment | Recruitment specialist: jobs (draft, publish, auto-screen), screening, shortlists (background), interview rounds (asks People and Time in code), scheduling, outcomes | Offers (Phase 4); retire the older `recruitment_agent.py` |
-| Onboarding | — | Built with the onboarding module (Phase 4) |
+| Onboarding | Onboarding specialist (`agent/onboarding_tools.py`) | **Built** 2026-12-10 (Milestone 3) |
 | Performance | — | Built with the performance module (Phase 3) |
 | Learning & development | — | **Deferred**: not one of the 11 features |
 | Payroll | Assistant only lists your own payslips | Admin payroll specialist: explain a run, flag unusual changes, prepare drafts as proposals (Phase 6) |
@@ -110,7 +110,7 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
 | Engagement (chatbot + sentiment) | Chatbot part exists | Chatbot becomes the Policy specialist with RAG (Phase 2); **sentiment not built** |
 | Compliance | Audit logs; one reminder job | Background compliance agent: scheduled checks that notify people (Phase 6) |
 
-**Count today:** 2 built (Coordinator, Recruitment), plus specialists the document doesn't name (Time, People, Documents, General); chatbot partly built (no policy RAG); Payroll partly (own payslips only); not started: Onboarding, Performance, Analytics, Compliance agent (Learning is deferred).
+**Count today:** 2 built (Coordinator, Recruitment), plus specialists the document doesn't name (Time, People, Documents, General); chatbot partly built (no policy RAG); Payroll partly (own payslips only); Onboarding built (2026-12-10); not started: Performance, Analytics, Compliance agent (Learning is deferred).
 
 ### 2.3 Platform pieces from the technical document
 

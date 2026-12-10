@@ -27,6 +27,8 @@ import PayrollPage from "./pages/PayrollPage";
 import MyPayslipsPage from "./pages/MyPayslipsPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import TeamAccessPage from "./pages/TeamAccessPage";
+import OnboardingPage from "./pages/OnboardingPage";
+import MyOnboardingPage from "./pages/MyOnboardingPage";
 import { canManageLeave } from "./services/navigation";
 
 const loadingScreen = <div className="screen-center"><span className="spinner" />Loading your workspace…</div>;
@@ -69,6 +71,7 @@ export default function App() {
           <Route path="attendance" element={<MyAttendancePage />} />
           <Route path="leave" element={<MyLeavePage />} />
           <Route path="payslips" element={<MyPayslipsPage />} />
+          <Route path="onboarding" element={<MyOnboardingPage />} />
         </Route>
       ) : (
         <Route path="/" element={<Protected><AppLayout /></Protected>}>
@@ -82,6 +85,7 @@ export default function App() {
           <Route path="attendance/:employeeId" element={<EmployeeAttendancePage />} />
           {canManageLeave(user) && <Route path="leave" element={<LeavePage />} />}
           <Route path="documents" element={<DocumentsPage />} />
+          <Route path="onboarding" element={<OnboardingPage />} />
           <Route path="assistant" element={<AssistantPage />} />
           {user?.role === "admin" && <Route path="payroll" element={<PayrollPage />} />}
           {user?.role === "admin" && <Route path="team" element={<TeamAccessPage />} />}

@@ -418,7 +418,12 @@ def employee_summary(db: Database) -> EmployeeSummary:
 def link_employee_account(db: Database, employee_id: str, user_id: str) -> bool:
     """Attach a login to an employee record. False if another account claimed it first."""
     result = db[EMPLOYEES].update_one({"_id": employee_id, "user_id": None}, {"$set": {"user_id": user_id}})
-    return result.modified_count == 1
+    if result.modified_count != 1:
+        return False
+    from app.services import onboarding  # imported here: the account task of a checklist ticks itself
+
+    onboarding.refresh_for_employee(db, employee_id)
+    return True
 
 
 def _own_employee(db: Database, user: dict) -> dict:

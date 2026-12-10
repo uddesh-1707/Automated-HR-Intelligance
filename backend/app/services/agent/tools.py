@@ -26,6 +26,7 @@ from app.services import leave as leave_service
 from app.services import notifications as notification_service
 from app.services import payroll as payroll_service
 from app.services.agent.base import EMPLOYEE, EVERYONE, HR, HR_ROLES, LEAVE_DECIDERS, LEAVE_HR, Domain, Tool  # noqa: F401 (re-exported)
+from app.services.agent.onboarding_tools import ONBOARDING_TOOLS
 from app.services.agent.recruitment_tools import RECRUITMENT_TOOLS
 
 
@@ -319,7 +320,7 @@ def my_notifications(db: Database, user: dict, _args: NoArgs) -> dict:
 
 # --- Registry ------------------------------------------------------------------------------------
 
-TOOLS: dict[str, Tool] = {tool.name: tool for tool in [*RECRUITMENT_TOOLS,
+TOOLS: dict[str, Tool] = {tool.name: tool for tool in [*RECRUITMENT_TOOLS, *ONBOARDING_TOOLS,
     Tool("my_leave_balances", "leave", "The signed-in employee's leave balances for a year.", EMPLOYEE, "read", YearArgs, my_leave_balances),
     Tool("my_leave_requests", "leave", "The signed-in employee's own leave requests for a year.", EMPLOYEE, "read", YearArgs, my_leave_requests),
     Tool("team_pending_leave", "leave", "Pending leave requests from the signed-in manager's direct reports.", EMPLOYEE, "read", NoArgs, team_pending_leave),

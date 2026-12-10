@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/api";
 import { downloadFile } from "../services/download";
+import InviteLinkCard from "./InviteLinkCard";
 import { useToast } from "./Toast";
 
 const FIELDS = ["position_title", "department", "location", "employment_type", "joining_date", "valid_days", "notes"];
@@ -12,7 +14,7 @@ const ACTIONS = {
   created: "Created", prepared_automatically: "Prepared automatically after the last round", edited: "Edited",
   submitted: "Sent for approval", sent_back: "Sent back", approved: "Approved", sent: "Sent to the candidate",
   resent: "Sent again with a new link", revised: "Revised", withdrawn: "Withdrawn", accepted: "Accepted by the candidate",
-  declined: "Declined by the candidate", expired: "Expired"
+  declined: "Declined by the candidate", expired: "Expired", hired: "Hire confirmed"
 };
 const rupees = value => `₹${Number(value).toLocaleString("en-IN")}`;
 const when = value => value ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
@@ -127,9 +129,76 @@ export default function OfferPanel({ applicationId, stage, onStageChange }) {
         {WITHDRAWABLE.includes(offer.status) && <button type="button" className="button button-quiet danger-text" disabled={busy} onClick={() => reasoned("withdraw", "Why is the offer being withdrawn? (kept in the record; a candidate who received it is told it was withdrawn)", "Offer withdrawn.")}>Withdraw</button>}
         {offer.status === "withdrawn" && !closed && <button type="button" className="button button-quiet" disabled={busy} onClick={() => act("/offers", { method: "POST", body: { application_id: applicationId } }, "New offer draft prepared.")}>Prepare a new offer</button>}
       </div>
+      {offer.status === "accepted" && <HireConfirm offer={offer} onHired={result => { onStageChange?.("hired"); apiRequest(`/offers/${offer.id}`).then(show).catch(() => {}); return result; }} />}
       {offer.history?.length > 0 && <details className="offer-history"><summary>History ({offer.history.length})</summary><ol>{offer.history.map((entry, index) => (
         <li key={index}><b>{ACTIONS[entry.action] || entry.action}</b> · v{entry.version} · {when(entry.at)}{entry.by_name ? ` · ${entry.by_name}` : ""}{entry.note ? <p>{entry.note}</p> : null}</li>
       ))}</ol></details>}
     </section>
+  );
+}
+
+/**
+ * An accepted offer becomes an employee: everything comes from the candidate and the offer (the approved pay too,
+ * never shown here); HR picks the department, manager and whether to email a sign-up link.
+ */
+function HireConfirm({ offer, onHired }) {
+  const toast = useToast();
+  const [departments, setDepartments] = useState([]);
+  const [people, setPeople] = useState([]);
+  const [form, setForm] = useState({ department_id: "", manager_id: "", invite: true });
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const hired = Boolean(offer.employee_id);
+
+  useEffect(() => {
+    if (hired) return;
+    apiRequest("/employees/departments").then(list => {
+      setDepartments(list);
+      const match = list.find(d => d.name.toLowerCase() === (offer.department || "").trim().toLowerCase());
+      if (match) setForm(current => ({ ...current, department_id: current.department_id || match.id }));
+    }).catch(() => setDepartments([]));
+    apiRequest("/employees?page_size=100").then(page => setPeople(page.items.filter(p => p.status !== "exited"))).catch(() => setPeople([]));
+  }, [hired, offer.department]);
+
+  async function confirm(event) {
+    event.preventDefault();
+    if (!window.confirm("Add this person to the employee directory, file the signed letter and start their onboarding?")) return;
+    setBusy(true);
+    try {
+      const created = await apiRequest(`/offers/${offer.id}/hire`, { method: "POST", body: {
+        department_id: form.department_id || null, manager_id: form.manager_id || null, invite: form.invite } });
+      setResult(created);
+      toast.success(`${created.employee_name} is now ${created.employee_code}.`);
+      onHired(created);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (result || hired) {
+    const employeeId = result?.employee_id || offer.employee_id;
+    return (
+      <div className="hire-confirmed">
+        <p><b>Hired{result ? ` as ${result.employee_code}` : ""}.</b> {offer.hired_at ? `Confirmed ${when(offer.hired_at)}.` : ""}</p>
+        {result?.warnings?.map(warning => <p key={warning} className="muted">{warning}</p>)}
+        {result?.invite?.signup_url && <InviteLinkCard invite={result.invite} />}
+        <div className="offer-actions"><Link className="text-link" to={`/employees/${employeeId}`}>Employee record →</Link><Link className="text-link" to={`/onboarding?employee=${employeeId}`}>Onboarding checklist →</Link></div>
+      </div>
+    );
+  }
+  return (
+    <form className="hire-form" onSubmit={confirm} aria-label="Confirm the hire">
+      <p><b>Next: confirm the hire.</b> The employee record is filled from the candidate and this offer (name, contact, position, joining date and the approved pay), the signed letter is filed in their documents, and their onboarding checklist starts.</p>
+      <div className="form-grid">
+        <label>Department<select value={form.department_id} onChange={e => setForm({ ...form, department_id: e.target.value })}>
+          <option value="">No department</option>{departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+        <label>Reporting manager<select value={form.manager_id} onChange={e => setForm({ ...form, manager_id: e.target.value })}>
+          <option value="">No manager yet</option>{people.map(p => <option key={p.id} value={p.id}>{p.full_name}{p.designation ? ` · ${p.designation}` : ""}</option>)}</select></label>
+        <label className="offer-check"><input type="checkbox" checked={form.invite} onChange={e => setForm({ ...form, invite: e.target.checked })} />Email a link to set up their self-service account</label>
+      </div>
+      <button className="button button-primary" disabled={busy}>{busy ? "Confirming…" : "Confirm hire"}</button>
+    </form>
   );
 }

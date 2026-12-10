@@ -10,6 +10,7 @@ const NAV_GROUPS = [{ items: [
   { to: "/attendance", icon: "◴", label: "Attendance" },
   { to: "/leave", icon: "☂", label: "Leave" },
   { to: "/payslips", icon: "₹", label: "Payslips" },
+  { to: "/onboarding", icon: "✓", label: "Onboarding" },
 ] }];
 
 /** Shell for employee self-service. It has no HR navigation and makes no HR API calls. */
