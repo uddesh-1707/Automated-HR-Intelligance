@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from pathlib import Path
 
 from docx import Document
@@ -72,10 +73,90 @@ def extract_text(filename: str, content: bytes) -> str:
     return text[:100_000]
 
 
-def parse_resume(text: str) -> dict:
-    lowered = text.lower()
-    years = re.search(r"(?<!\d)(\d{1,2})\+?\s+years?(?:\s+of)?\s+(?:experience| exp)", lowered)
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                 "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "twenty": 20}
+_NUMBER = r"(?<![\d.])(\d{1,2}(?:\.\d{1,2})?|" + "|".join(_NUMBER_WORDS) + r")\b"
+_YEARS = r"\s*\+?\s*(?:years?|yrs?)\b\.?"
+STATED_EXPERIENCE = [
+    # "5 years of experience", "5+ yrs exp", "6 years of hands-on industry experience"
+    re.compile(_NUMBER + _YEARS + r"\s+(?:of\s+)?(?:[a-z-]+\s+){0,3}?(?:experience|exp)\b", re.IGNORECASE),
+    # "Experience: 5 years", "Total experience - 6 yrs", "experience of over 4 years"
+    re.compile(r"\bexperience\s*(?:[:\-\u2013\u2014]|of)?\s*(?:about|over|around|nearly|almost)?\s*" + _NUMBER + _YEARS,
+               re.IGNORECASE),
+]
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
+           "nov": 11, "dec": 12}
+_DATE = (r"(?:(?P<{p}mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(?P<{p}myear>(?:19|20)\d{{2}}|'\d{{2}})"
+         r"|(?P<{p}num>\d{{1,2}})\s*[/.-]\s*(?P<{p}nyear>(?:19|20)\d{{2}})"
+         r"|(?P<{p}year>(?:19|20)\d{{2}}))")
+DATE_RANGE = re.compile(
+    r"(?<![\d/])" + _DATE.format(p="s") + r"\s*(?:-|\u2010|\u2011|\u2012|\u2013|\u2014|\u2015|to|till|until)\s*"
+    r"(?:" + _DATE.format(p="e") + r"|(?P<present>present|current|currently|now|till date|to date|today|ongoing))",
+    re.IGNORECASE)
+
+
+def _month_index(match: re.Match, prefix: str, *, end: bool) -> int | None:
+    """Months since year 0 for one side of a range; a bare year counts from January (start) or to January (end)."""
+    if match.group(f"{prefix}mon"):
+        year = match.group(f"{prefix}myear")
+        year = int(year) if len(year) == 4 else 2000 + int(year[1:])
+        return year * 12 + _MONTHS[match.group(f"{prefix}mon").lower()[:3]] - 1
+    if match.group(f"{prefix}num"):
+        month = int(match.group(f"{prefix}num"))
+        return int(match.group(f"{prefix}nyear")) * 12 + month - 1 if 1 <= month <= 12 else None
+    if match.group(f"{prefix}year"):
+        return int(match.group(f"{prefix}year")) * 12
+    return None
+
+
+def experience_from_dates(section: str, today: date | None = None) -> float | None:
+    """Years worked from the date ranges in the Experience section; overlapping jobs count once.
+
+    "Jan 2019 - Present", "03/2019 - 06/2021", "2019 - 2022". A range with months includes both end months
+    (Jan-Dec 2019 is 12 months); a range of bare years counts whole years (2019-2022 is 3).
+    """
+    today = today or date.today()
+    now = today.year * 12 + today.month - 1
+    spans = []
+    for match in DATE_RANGE.finditer(section):
+        start = _month_index(match, "s", end=False)
+        finish = now if match.group("present") else _month_index(match, "e", end=True)
+        if start is None or finish is None:
+            continue
+        if match.group("emon") or match.group("enum") or match.group("present"):
+            finish += 1  # the end month itself was worked
+        if not (1950 * 12 <= start < finish <= now + 1):
+            continue
+        spans.append((start, finish))
+    if not spans:
+        return None
+    months, current_start, current_end = 0, None, None
+    for start, finish in sorted(spans):
+        if current_end is None or start > current_end:
+            if current_end is not None:
+                months += current_end - current_start
+            current_start, current_end = start, finish
+        else:
+            current_end = max(current_end, finish)
+    months += current_end - current_start
+    return round(min(months, 50 * 12) / 12, 1)
+
+
+def experience_years(text: str, sections: dict[str, str], today: date | None = None) -> tuple[float | None, str | None]:
+    """(years, how they were found): what the resume states first, otherwise the Experience section's dates."""
+    stated = [match for pattern in STATED_EXPERIENCE for match in pattern.finditer(text)]
+    for match in sorted(stated, key=lambda m: m.start()):
+        raw = match.group(1).lower()
+        value = float(_NUMBER_WORDS.get(raw, raw) if raw in _NUMBER_WORDS else raw)
+        if 0 < value <= 50:
+            return value, "stated"
+    computed = experience_from_dates(sections.get("experience", ""), today)
+    return (computed, "dates") if computed else (None, None)
+
+
+def parse_resume(text: str, today: date | None = None) -> dict:
     sections = split_resume_sections(text)
+    years, years_source = experience_years(text, sections, today)
     education_section = sections.get("education", "")
     education_lines = [
         line.strip()[:500]
@@ -86,7 +167,8 @@ def parse_resume(text: str) -> dict:
         "email": (EMAIL_RE.search(text).group(0) if EMAIL_RE.search(text) else None),
         "phone": (PHONE_RE.search(text).group(0).strip() if PHONE_RE.search(text) else None),
         "skills": extract_skills(text, sections),
-        "experience_years": float(years.group(1)) if years else None,
+        "experience_years": years,
+        "experience_years_source": years_source,  # "stated", "dates" (worked out from the job dates) or None
         "education": education_section[:1_500] or "\n".join(education_lines[:10]) or None,
         "experience": sections.get("experience", "")[:12_000],
         "projects": sections.get("projects", "")[:12_000],

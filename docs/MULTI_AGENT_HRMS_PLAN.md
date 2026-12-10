@@ -16,14 +16,15 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 | Cloud storage, compliance agent, payroll agent, MCP | **Not started** | Phases 6 and 7. |
 
 **Next, in order:**
-1. **Finish what is open** (S): fix the resume parser findings (experience years, "3.5 years" read as 5, "CI/CD" split), re-match the 4 existing applications now that embeddings work, run a code review on the matching and interview work, and push.
+1. **Finish what is open** (S): ~~fix the resume parser findings~~ (done 2026-12-10), ~~re-match the 4 existing applications~~ (done), run a code review on the matching and interview work, and push.
 2. **Phase 2 — Policy specialist with RAG** (M): Pinecone and the embedding provider are now set up and tested, so this is the cheapest feature to finish; it completes feature 11's "ask about policies".
 3. **Phase 3 — Performance** (L): completes features 6 and 7 at once.
 4. **Phase 4 — Offers and onboarding** (L): completes feature 2; decide the LangGraph gate at its start.
 5. Then Phase 5 (overtime + analytics), Phase 6 (payroll and compliance agents, cloud storage), Phase 7 (hardening).
 
 **Things to improve in what exists** (from testing and CLAUDE.md "Known open issues"):
-- Resume parser: experience years found in 0 of 4 real resumes (only "N years … experience" is read; date ranges, "Experience: 5 years", "6 yrs" are not); some resumes yield 70+ "skills".
+- Resume parser: fixed 2026-12-10 (experience from phrasings and job dates, 4 of 4 real resumes; slash and bracket skills). Still no OCR for scanned PDFs.
+- The free Groq tier's daily budget (200,000 tokens) runs out in a day of testing; AI screening insights then fall back to rules.
 - Semantic thresholds for Pinecone's model were measured on a few dozen examples; check them against real applications.
 - The free Groq tier rate-limits teamwork replies (they fall back to rules); a paid tier or smaller prompts would help.
 - Layering: some recruitment helpers still live in the API routers (CLAUDE.md lists which).

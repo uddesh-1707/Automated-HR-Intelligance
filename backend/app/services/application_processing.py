@@ -31,7 +31,7 @@ from app.services.semantic_matching import (
 )
 
 logger = logging.getLogger(__name__)
-PARSER_VERSION = "deterministic-v2"
+PARSER_VERSION = "deterministic-v3"  # v3 (2026-12-10): experience from job dates, slash and bracket skills
 
 
 def send_application_confirmation(db: Database, application_id: str) -> None:

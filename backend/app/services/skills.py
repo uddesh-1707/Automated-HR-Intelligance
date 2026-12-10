@@ -104,6 +104,43 @@ def find_skill(text: str, term: str) -> tuple[str, str] | None:
     return None
 
 
+# Single words that are not skills on their own: what is left when a PDF wraps "Continuous Improvement" or
+# "Test Strategy Fundamentals" over two lines.
+GENERIC_WORDS = {
+    "continuous", "fundamentals", "improvement", "design", "request", "response", "team", "test", "coordination",
+    "concepts", "basics", "knowledge", "skills", "tools", "others", "etc", "and", "management", "development",
+    "analysis", "process", "working", "good", "strong", "basic", "advanced", "intermediate", "familiar", "with",
+}
+SLASH_TERMS = {"ci/cd", "ui/ux", "tcp/ip", "pl/sql", "a/b testing", "i/o", "b2b/b2c"}
+
+
+def _split_outside_brackets(line: str) -> list[str]:
+    """Split on , ; | and bullets, but not inside brackets: 'Quality Assurance (QA, Testing)' stays one item."""
+    parts, depth, current = [], 0, ""
+    for character in line:
+        if character in "([":
+            depth += 1
+        elif character in ")]" and depth:
+            depth -= 1
+        if depth == 0 and character in ",;|\u2022":
+            parts.append(current)
+            current = ""
+        else:
+            current += character
+    parts.append(current)
+    return [piece for part in parts for piece in re.split(r"\s{2,}", part)]
+
+
+def _split_slashes(part: str) -> list[str]:
+    """'HTML/CSS' -> two skills, but known slash terms ('CI/CD', 'UI/UX', 'TCP/IP') stay whole."""
+    if "/" not in part:
+        return [part]
+    cleaned = _clean(part)
+    if cleaned in SLASH_TERMS or "/" in _alias_map().get(cleaned, ""):
+        return [part]
+    return part.split("/")
+
+
 def split_skill_list(section: str) -> list[str]:
     """Tokens from a 'Skills' section: 'Python, SQL | React' -> ['python', 'sql', 'react']."""
     found: list[str] = []
@@ -111,8 +148,14 @@ def split_skill_list(section: str) -> list[str]:
         line = re.sub(r"^[\s\u2022\u25cf\u25aa\-*]+", "", line)
         if ":" in line and len(line.split(":", 1)[0]) <= 40:
             line = line.split(":", 1)[1]
-        for part in re.split(r"[,;|\u2022/]+|\s{2,}", line):
-            token = _clean(part)
-            if 1 < len(token) <= 40 and len(token.split()) <= 4:
+        for part in _split_outside_brackets(line):
+            # "Quality Assurance (QA, Testing)" -> "quality assurance", "qa", "testing"; a bracket cut off by a line
+            # break ("Quality Assurance (QA") is just removed.
+            inner = [item for group in re.findall(r"[(\[]([^)\]]*)[)\]]", part) for item in re.split(r"[,;/]", group)]
+            outer = re.sub(r"[(\[][^)\]]*[)\]]", " ", part).replace("(", " ").replace(")", " ")
+            for piece in [*_split_slashes(outer), *inner]:
+                token = _clean(piece)
+                if not (1 < len(token) <= 40 and len(token.split()) <= 4) or token in GENERIC_WORDS:
+                    continue
                 found.append(canonical(token))
     return list(dict.fromkeys(found))
