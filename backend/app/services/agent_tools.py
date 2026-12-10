@@ -194,6 +194,9 @@ def apply_stage_change(db: Database, user: dict, application: dict, stage: str) 
     db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": {"stage": stage, "updated_at": now}})
     db[AUDIT_LOGS].insert_one({"event": "application_stage_changed_by_assistant", "application_id": application["_id"],
                                "previous_stage": application.get("stage"), "new_stage": stage, "user_id": user["_id"], "created_at": now})
+    from app.services import pipeline_triggers
+
+    pipeline_triggers.on_stage_changed(db, application["_id"], application.get("stage"), stage, user["_id"])
     candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
     return {"application_id": application["_id"], "candidate_name": candidate.get("name"), "previous_stage": application.get("stage"), "stage": stage}
 

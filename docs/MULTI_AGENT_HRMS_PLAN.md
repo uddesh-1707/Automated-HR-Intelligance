@@ -15,7 +15,9 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 | Performance (6), analytics (9), overtime (part of 3) | **Not started** | Phases 3 and 5. |
 | Cloud storage, compliance agent, payroll agent, MCP | **Not started** | Phases 6 and 7. |
 
-**Next, in order:**
+**Priority set by the user on 2026-12-10: finish the recruitment pipeline from start to end** (section 0.1). It replaces the order below until it is done.
+
+**Next, in order (before that decision):**
 1. **Finish what is open** (S): ~~fix the resume parser findings~~ (done 2026-12-10), ~~re-match the 4 existing applications~~ (done), ~~run a code review on the matching and interview work~~ (done: 8 findings fixed), and push.
 2. **Phase 2 — Policy specialist with RAG** (M): Pinecone and the embedding provider are now set up and tested, so this is the cheapest feature to finish; it completes feature 11's "ask about policies".
 3. **Phase 3 — Performance** (L): completes features 6 and 7 at once.
@@ -30,6 +32,33 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 - Layering: some recruitment helpers still live in the API routers (CLAUDE.md lists which).
 - Notifications are in-app only for leave; live push is per process.
 - Payroll tax rules are FY 2025-26; check them before finalizing FY 2026-27.
+
+## 0.1 Recruitment pipeline, start to end (current priority)
+
+**Principle: automatic, with a person in the loop.** The system reads, scores, prepares, schedules, reminds and records by itself; a person approves every decision about a candidate, everything sent to a candidate and everything with pay in it (one click on a card or a screen, audited). **Triggers** connect the stages: each event prepares the next step and waits for approval, so the pipeline moves on its own and stops only where a person decides.
+
+| Stage | System does automatically | Person approves | State |
+|---|---|---|---|
+| 1. Job opening | Drafts the job, asks for what is missing, closes the job when every opening is filled | Accepts the draft, publishes | Built; **number of openings and closing when filled: to do** |
+| 2. Applications | Parses, redacts, scores, sends "application received" (every intake path), flags repeat applicants | — | Built; **repeat applicants, consent and retention (DPDP), OCR: to do** |
+| 3. Screening | Match %, recommendation, insights, moves strong matches to Screening (never rejects), ranks shortlists | Accepts recommendations | Built; stale shortlist rows and re-matching overwriting HR's edits: to fix |
+| 4. Communication | Drafts emails; **a rejection prepares its email (trigger, done)** | Approves each email | Built; **cancellation email, candidate status page: to do** |
+| 5. Interviews | Finds interviewers, avoids their leave, plans slots, Zoom links; **a pass prepares the next round's plan (trigger, done)**; feedback reminders; decision summary | Confirms plans; records pass / fail | Built; **feedback reminders, decision summary, A→B→A reschedule email: to do** |
+| 6. Offer | Fills the offer from job and candidate, salary breakdown, PDF, expiry; **last round passed → "ready for an offer" (trigger, done); offer draft from Milestone 2** | Admin approves; HR sends; candidate accepts or declines | **Not started** (Milestone 2) |
+| 7. Hire | Creates the employee from the candidate, links records, marks the opening filled, sends the account invitation | Confirms the hire | **Not started** (Milestone 3) |
+| 8. Onboarding | Checklist per department, owners and due dates, reminders, progress | Task owners mark done; HR verifies documents | **Not started** (Milestone 3) |
+| 9. Close the loop | Funnel analytics (time to hire, conversion, acceptance, source) | — | **Not started** (Milestone 4) |
+
+**Triggers** (`services/pipeline_triggers.py`): round passed → next round's plan (HR confirms); last round passed → "ready for an offer" (→ offer draft in Milestone 2); round failed → HR is asked (rejecting stays HR's decision); rejected → rejection email draft (HR approves); offer accepted → hire and onboarding checklist (Milestone 3); every opening filled → close the job and draft rejections for the rest (Milestone 3). HR sees everything prepared in **Waiting for you** on the Interviews page and in notifications.
+
+**Milestones:**
+1. **Fill the gaps in stages 1–5 and add triggers** (M). Done 2026-12-10: the trigger service, the four triggers above, "Waiting for you", rejection drafts; "application received" already existed. To do: number of openings, cancellation email, feedback reminders, decision summary, the A→B→A reschedule email, stale shortlist rows, re-matching overwriting HR's edits.
+2. **Offers** (M): offer from the application, salary preview from `payroll_rules.py`, admin approval, PDF, candidate accept/decline link, expiry, revisions, withdrawal; assistant tools.
+3. **Hire → employee + onboarding** (L): employee record from the candidate without retyping, checklist templates, Onboarding specialist, new joiner's own list.
+4. **Candidate status page + funnel analytics** (S–M).
+5. **End-to-end check** (S): one smoke test from job to completed onboarding, by screens and by assistant, and a browser check.
+
+**Decisions before Milestone 2:** who approves offers (recommended: admin only); candidate pages by token link (recommended) or a candidate login; onboarding state in MongoDB records with the scheduler (recommended) instead of LangGraph; manager approval for new jobs and a careers page (recommended: later).
 
 ## 1. The goal, in one paragraph
 

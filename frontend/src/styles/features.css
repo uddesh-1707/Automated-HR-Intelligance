@@ -529,3 +529,10 @@ button.att-cell:hover { background: var(--surface-3); }
 .agent-round-edit label { display: grid; gap: 4px; font-size: .85rem; }
 .agent-round-edit legend { font-size: .8rem; color: var(--muted); }
 .agent-round-check { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+
+/* Pipeline inbox */
+.pipeline-inbox .pipeline-group { display: grid; gap: 10px; margin-top: 14px; }
+.pipeline-inbox .pipeline-group h3 { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0; }
+.pipeline-inbox .pipeline-item { border: 1px solid var(--line); padding: 12px 14px; display: grid; gap: 6px; }
+.pipeline-inbox .pipeline-item p { margin: 0; color: var(--muted); }
+.pipeline-inbox .pipeline-item-highlight { border-color: var(--accent); }

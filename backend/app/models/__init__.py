@@ -41,6 +41,7 @@ AGENT_RUNS = "agent_runs"
 AGENT_ACTIONS = "agent_actions"
 EMBEDDING_CACHE = "embedding_cache"  # text vectors by hash of (model, dimensions, version, text): resume chunks, JD criteria
 SHORTLIST_RUNS = "shortlist_runs"  # shortlists ranked in the background (queued -> running -> done | failed)
+PIPELINE_TASKS = "pipeline_tasks"  # next steps prepared after hiring events (services/pipeline_triggers.py)
 
 
 def new_id() -> str:
@@ -162,6 +163,9 @@ def create_indexes(db: Database) -> None:
                                     partialFilterExpression={"active": {"$eq": True}})
     db[SHORTLIST_RUNS].create_index([("status", 1), ("created_at", 1)])
     db[SHORTLIST_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)
+    db[PIPELINE_TASKS].create_index("key", unique=True)
+    db[PIPELINE_TASKS].create_index([("status", 1), ("created_at", 1)])
+    db[PIPELINE_TASKS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600, name="pipeline_tasks_ttl")
     db[AGENT_ACTIONS].create_index([("user_id", 1), ("status", 1), ("created_at", -1)])
     db[AGENT_ACTIONS].create_index([("status", 1), ("expires_at", 1)])
     db[AGENT_ACTIONS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # the audit log keeps the record

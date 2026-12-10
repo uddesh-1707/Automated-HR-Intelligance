@@ -68,6 +68,8 @@ def client(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
     # Shortlist runs go to a worker pool in the app; tests run them inline so results are there when the call returns.
     from app.services import shortlist_runs
     monkeypatch.setattr(shortlist_runs, "_submit", lambda db, run_id: shortlist_runs.execute(db, run_id))
+    from app.services import pipeline_triggers
+    monkeypatch.setattr(pipeline_triggers, "_submit", lambda db, task_id: pipeline_triggers.process(db, task_id))
 
     def override_get_database() -> Generator[Database, None, None]:
         yield test_db

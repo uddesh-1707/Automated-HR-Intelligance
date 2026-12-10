@@ -155,7 +155,9 @@ def test_scheduling_returns_a_plan_and_books_nothing(client, admin_headers, hiri
     assert reply["specialist"] == "recruitment" and reply["tool_calls"][0]["name"] == "prepare_interview_schedule"
     assert len(reply["plans"]) == 1 and reply["plans"][0]["plan_id"]
     assert "Schedule plan saved for HR review" in reply["reply"]
-    assert db[INTERVIEW_PLANS].count_documents({}) == 1
+    # Passing round 1 already prepared an automatic round-2 plan (pipeline trigger); HR's own plan replaces it.
+    assert db[INTERVIEW_PLANS].count_documents({"status": "awaiting_confirmation"}) == 1
+    assert db[INTERVIEW_PLANS].find_one({"automatic": True})["status"] == "superseded"
     assert db[INTERVIEWS].count_documents({}) == interviews_before and calendar.events == []
     # Reopened from the history, the reply still names its plan so the chat can show the card again.
     saved = client.get(f"/api/v1/agent/conversations/{reply['conversation_id']}", headers=admin_headers).json()

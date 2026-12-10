@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -46,7 +46,7 @@ from app.schemas import (
     ShortlistRequest,
     SemanticSearchResult,
 )
-from app.services import screening, shortlist_runs
+from app.services import email_drafts, pipeline_triggers, screening, shortlist_runs
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
@@ -773,6 +773,12 @@ def list_applications(
     )
 
 
+@router.get("/pipeline/waiting")
+def pipeline_waiting(db: MongoDatabase, user: HRUser) -> dict:
+    """What the pipeline prepared that waits for HR: plans to confirm, emails to approve, decisions to make."""
+    return pipeline_triggers.waiting_for_hr(db)
+
+
 @router.get("/dashboard/summary")
 def dashboard_summary(db: MongoDatabase, user: HRUser) -> dict:
     stages = list(db[APPLICATIONS].aggregate([{"$group": {"_id": "$stage", "count": {"$sum": 1}}}]))
@@ -954,110 +960,7 @@ def create_email_draft(
     db: MongoDatabase,
     user: HRUser,
 ) -> dict:
-    application = db[APPLICATIONS].find_one({"_id": application_id})
-    if application is None:
-        raise HTTPException(status_code=404, detail="Application not found.")
-    candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]})
-    job = db[JOBS].find_one({"_id": application["job_id"]})
-    if candidate is None or job is None:
-        raise HTTPException(status_code=404, detail="Candidate or job details are unavailable.")
-    if data.email_type == "rejection" and application.get("stage") != "rejected":
-        raise HTTPException(status_code=409, detail="Record the authorized rejection decision before preparing a rejection email.")
-    communication_context_id = None
-    if data.email_type == "shortlist":
-        subject = f"Next steps for {job['title']}"
-        greeting = "We would like to continue the conversation about your application."
-    elif data.email_type == "rejection":
-        subject = f"An update on your {job['title']} application"
-        greeting = "Thank you for taking the time to apply. We will not be moving forward with your application at this time."
-    elif data.email_type == "follow_up":
-        subject = f"Following up on your {job['title']} application"
-        greeting = "We are following up regarding your application."
-    else:
-        interview = db[INTERVIEWS].find_one(
-            {"application_id": application_id, "status": "scheduled", "starts_at": {"$gte": datetime.now(timezone.utc)}},
-            sort=[("starts_at", 1)],
-        )
-        if interview is None:
-            raise HTTPException(status_code=409, detail="Schedule an interview before preparing an invitation.")
-        communication_context_id = interview["_id"]
-        local_start = interview["starts_at"].astimezone(ZoneInfo(interview["timezone"]))
-        local_end = local_start + timedelta(minutes=interview.get("duration_minutes", 60))
-        subject = f"{interview.get('round_name') or 'Interview'} invitation — {job['title']}"
-        greeting = (
-            f"We would like to invite you to a {interview.get('round_name') or 'scheduled'} interview "
-            f"for {job['title']} on {local_start.strftime('%A, %B %d, %Y')} from "
-            f"{local_start.strftime('%I:%M %p')} to {local_end.strftime('%I:%M %p')} "
-            f"({interview['timezone']})."
-        )
-        if interview.get("location"):
-            greeting += f"\nLocation or meeting link: {interview['location']}"
-    body = f"Hello {candidate['name']},\n\n{greeting}\n\n"
-    if data.message.strip():
-        body += f"{data.message.strip()}\n\n"
-    body += f"Regards,\n{job.get('department') or 'The hiring team'}"
-    key = hashlib.sha256(
-        f"{application_id}:{data.email_type}:{communication_context_id or ''}".encode()
-    ).hexdigest()
-    draft = {
-        "_id": new_id(),
-        "application_id": application_id,
-        "candidate_id": candidate["_id"],
-        "job_id": job["_id"],
-        "email_type": data.email_type,
-        "communication_context_id": communication_context_id,
-        "recipient": candidate["email"],
-        "subject": subject,
-        "body": body,
-        "approval_status": "draft",
-        "delivery_status": "not_sent",
-        "provider_message_id": None,
-        "idempotency_key": key,
-        "created_by": user["_id"],
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc),
-    }
-    existing = db["email_logs"].find_one({"idempotency_key": key})
-    if existing:
-        if existing["approval_status"] != "draft" or existing["delivery_status"] != "not_sent":
-            raise HTTPException(status_code=409, detail="An email send attempt already exists for this application and type.")
-        updated = db["email_logs"].update_one(
-            {
-                "_id": existing["_id"],
-                "approval_status": "draft",
-                "delivery_status": "not_sent",
-            },
-            {"$set": {"subject": subject, "body": body, "updated_at": datetime.now(timezone.utc)}},
-        )
-        if updated.matched_count != 1:
-            raise HTTPException(status_code=409, detail="This email draft is already being sent.")
-        draft = db["email_logs"].find_one({"_id": existing["_id"]})
-    else:
-        try:
-            db["email_logs"].insert_one(draft)
-        except DuplicateKeyError:
-            existing = db["email_logs"].find_one({"idempotency_key": key})
-            if not existing or existing["approval_status"] != "draft" or existing["delivery_status"] != "not_sent":
-                raise HTTPException(status_code=409, detail="An email send attempt already exists.")
-            updated = db["email_logs"].update_one(
-                {
-                    "_id": existing["_id"],
-                    "approval_status": "draft",
-                    "delivery_status": "not_sent",
-                },
-                {"$set": {"subject": subject, "body": body, "updated_at": datetime.now(timezone.utc)}},
-            )
-            if updated.matched_count != 1:
-                raise HTTPException(status_code=409, detail="This email draft is already being sent.")
-            draft = db["email_logs"].find_one({"_id": existing["_id"]})
-    db[AUDIT_LOGS].insert_one({
-        "event": "email_draft_saved",
-        "application_id": application_id,
-        "email_log_id": draft["_id"],
-        "user_id": user["_id"],
-        "created_at": datetime.now(timezone.utc),
-    })
-    return {key: value for key, value in draft.items() if key != "created_by"}
+    return email_drafts.save_draft(db, application_id, data.email_type, data.message, user["_id"])
 
 
 @router.get("/applications/{application_id}/email-drafts")
@@ -1374,6 +1277,7 @@ def update_application(
             "created_at": datetime.now(timezone.utc),
         })
     application["stage"] = data.stage
+    pipeline_triggers.on_stage_changed(db, application_id, previous_stage, data.stage, user["_id"])
     candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]})
     job = db[JOBS].find_one({"_id": application["job_id"]})
     return application_response(application, candidate, job)

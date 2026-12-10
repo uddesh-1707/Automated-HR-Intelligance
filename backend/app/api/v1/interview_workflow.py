@@ -1435,6 +1435,9 @@ def get_scheduling_plan(plan_id: str, db: MongoDatabase, user: HRUser) -> dict:
         "job_title": plan["job_title"],
         "round": plan["round"],
         "timezone": plan["timezone"],
+        "window_start": plan.get("window_start"),
+        "window_end": plan.get("window_end"),
+        "automatic": bool(plan.get("automatic")),
         "counts": {
             "eligible": plan["eligible_count"],
             "scheduled": plan["scheduled_count"],
