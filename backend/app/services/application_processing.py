@@ -19,12 +19,15 @@ from app.services.email_notifications import (
     send_email,
 )
 from app.services.resume_parser import extract_text, parse_resume
-from app.services import screening
+from app.services import embedding_cache, screening
 from app.services.semantic_matching import (
     MatchingNotConfigured,
-    OpenAIEmbeddingClient,
-    PineconeVectorIndex,
+    active_embedding_model,
     calculate_ats_result,
+    embedding_client,
+    embeddings_configured,
+    safe_chunks,
+    vector_index,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,7 +105,10 @@ def _store_assessment(db: Database, application: dict, parsed: dict, text: str) 
         if job is None:
             return
         embedder, llm = shortlisting.default_services()
-        assessment = shortlisting.assess_candidate(job, parsed, text, embedder=embedder, llm=llm)
+        embedder = embedding_cache.cached(db, embedder)  # the match score below reuses these chunk vectors
+        candidate = db[CANDIDATES].find_one({"_id": application.get("candidate_id")}, {"name": 1}) or {}
+        assessment = shortlisting.assess_candidate(job, parsed, text, embedder=embedder, llm=llm,
+                                                   chunks=shortlisting.matching_chunks(text, candidate.get("name")))
         db[APPLICATIONS].update_one(
             {"_id": application["_id"]},
             {"$set": {"assessment": assessment, "assessment_status": assessment["eligibility"],
@@ -219,12 +225,9 @@ def _process_application(db: Database, application_id: str) -> None:
         screening.screen(db, application_id, text=text)
     except Exception:
         logger.exception("Screening failed for application %s", application_id)
-    if not settings.embedding_api_key or not settings.pinecone_api_key:
-        missing = []
-        if not settings.embedding_api_key:
-            missing.append("EMBEDDING_API_KEY")
-        if not settings.pinecone_api_key:
-            missing.append("PINECONE_API_KEY")
+    # The match score needs embeddings only; Pinecone (optional) just stores the chunks for searching across resumes.
+    if not embeddings_configured():
+        missing = ["EMBEDDING_API_KEY or PINECONE_API_KEY"]
         db[APPLICATIONS].update_one(
             {"_id": application_id},
             {
@@ -233,7 +236,7 @@ def _process_application(db: Database, application_id: str) -> None:
                     "embedding_status": "pending",
                     "matching_status": "pending",
                     "processing_error": f"Semantic matching is pending configuration: {', '.join(missing)}.",
-                    "embedding_model": settings.embedding_model,
+                    "embedding_model": active_embedding_model(),
                     "embedding_model_version": settings.embedding_model_version,
                     "updated_at": datetime.now(timezone.utc),
                 }
@@ -267,15 +270,23 @@ def _process_application(db: Database, application_id: str) -> None:
         },
     )
     last_error: Exception | None = None
+    chunks = safe_chunks(text, candidate["name"])  # the same chunks the assessment embedded: read from the cache
     for attempt in range(settings.background_task_retries + 1):
         try:
+            vectors = None
+            if settings.pinecone_api_key:
+                try:
+                    vectors = vector_index()
+                except MatchingNotConfigured as exc:  # scored anyway; only searching across resumes misses it
+                    logger.warning("Resume vectors not stored for application %s: %s", application_id, exc)
             result = calculate_ats_result(
                 job=job,
-                    parsed={**parsed, "candidate_id": application["candidate_id"], "candidate_name": candidate["name"]},
+                parsed={**parsed, "candidate_id": application["candidate_id"], "candidate_name": candidate["name"]},
                 resume_text=text,
-                embeddings=OpenAIEmbeddingClient(),
-                vectors=PineconeVectorIndex(),
+                embeddings=embedding_cache.cached(db, embedding_client()),
+                vectors=vectors,
                 application_id=application_id,
+                chunks=chunks,
             )
             db[APPLICATIONS].update_one(
                 {"_id": application_id},

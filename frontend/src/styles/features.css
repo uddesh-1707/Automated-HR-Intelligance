@@ -520,3 +520,12 @@ button.att-cell:hover { background: var(--surface-3); }
 .override-hint { display: block; width: 100%; color: var(--ink-soft); font-size: .76rem; }
 .escalation-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
 .escalation-form input { width: 64px; margin: 0 6px; }
+
+/* HR assistant: interview rounds card */
+.agent-rounds-list { margin: 4px 0 10px; padding-left: 20px; }
+.agent-rounds-list li { margin-bottom: 8px; }
+.agent-rounds-notes { margin: 8px 0; padding-left: 18px; color: var(--muted); font-size: .85rem; }
+.agent-round-edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; padding: 10px; border: 1px solid var(--line); }
+.agent-round-edit label { display: grid; gap: 4px; font-size: .85rem; }
+.agent-round-edit legend { font-size: .8rem; color: var(--muted); }
+.agent-round-check { display: flex; gap: 8px; align-items: center; margin: 8px 0; }

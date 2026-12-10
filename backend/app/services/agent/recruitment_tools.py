@@ -95,6 +95,11 @@ class JobDraftArgs(BaseModel):
     minimum_experience: float | None = Field(default=None, ge=0, le=80, description="Years.")
     deadline: datetime | None = Field(default=None, description="Application deadline (ISO date-time).")
     timezone: str | None = Field(default=None, max_length=80, description="IANA time zone, e.g. Asia/Kolkata.")
+    publish: bool = Field(default=False, description="Only when HR asked to publish it too (\"... and publish it\"): "
+                                                    "confirming saves the job and publishes it.")
+    auto_screen_min_match: float | None = Field(
+        default=None, ge=50, le=100,
+        description="Only when HR gave a match threshold (\"with 60% matching\"): turn on automatic screening at it.")
     # Fields the assistant suggested rather than HR: marked "suggested" on the card. Not offered to the model.
     assumed: SkipJsonSchema[list[str]] = Field(default_factory=list, max_length=20)
 
@@ -149,6 +154,15 @@ class ShortlistArgs(BaseModel):
     job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
     limit: int | None = Field(default=None, ge=1, le=500, description="How many to shortlist; defaults to the job's setting.")
     move_to_screening: bool = False
+
+
+class PublishArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str = Field(min_length=1, max_length=200, description=JOB_HINT)
+    auto_screen_min_match: float | None = Field(
+        default=None, ge=50, le=100,
+        description="Only when HR gives a match threshold (\"with 60% matching\"): turn on the job's automatic screening "
+                    "so applicants with at least this match % move to Screening by themselves.")
 
 
 class ScreeningArgs(BaseModel):
@@ -291,7 +305,10 @@ def prepare_interview_schedule(db: Database, user: dict, args: ScheduleArgs) -> 
     interviewers = _directory_interviewers(db, args.interviewer_emails) if args.interviewer_emails else None
     result = recruitment_agent._schedule_plan(db, {}, user, args.instruction, None, None, interviewers=interviewers)
     if result.get("status") == "clarification_required":
-        raise HTTPException(status_code=422, detail=result["clarifying_question"])
+        question = result["clarifying_question"]
+        if question.startswith("No interview rounds are configured"):
+            question += " Propose them with set_interview_rounds (schedule_after: true); HR accepts them on a card."
+        raise HTTPException(status_code=422, detail=question)
     return _ok(result)
 
 
@@ -349,15 +366,37 @@ def summarize_job_draft(db: Database, user: dict, args: JobDraftArgs) -> str:
     if args.required_skills:
         parts.append(f"Required skills: {', '.join(args.required_skills[:8])}.")
     parts.append(f"Deadline: {_deadline_text(args.deadline)}.")
-    if not (args.description or args.responsibilities):
-        parts.append("It has no description yet: add one before publishing.")
+    screening = (f" Automatic screening on: applicants with {args.auto_screen_min_match:g}% match or more move to Screening."
+                 if args.auto_screen_min_match is not None else "")
+    if args.publish and not (args.description or args.responsibilities):
+        parts.append("It has no description yet: add one, then accepting saves and publishes it." + screening)
+    elif args.publish:
+        parts.append("Then publish it (it opens for applications)." + screening)
+    elif not (args.description or args.responsibilities):
+        parts.append("It has no description yet: add one before publishing." + screening)
     else:
-        parts.append("Publish it from Recruitment once it is saved.")
+        parts.append("Publish it from Recruitment once it is saved." + screening)
     return " ".join(parts)
 
 
 def create_job_draft(db: Database, user: dict, args: JobDraftArgs) -> dict:
-    return _ok(agent_tools.save_job_draft(db, user, args.model_dump(exclude_none=True, exclude={"assumed"})))
+    """Save the draft; when HR asked for it, publish it and turn on automatic screening (same checks as on its own)."""
+    saved = _ok(agent_tools.save_job_draft(db, user, args.model_dump(exclude_none=True,
+                                                                      exclude={"assumed", "publish", "auto_screen_min_match"})))
+    if not (args.publish or args.auto_screen_min_match is not None):
+        return saved
+    try:
+        result = publish_job(db, user, PublishArgs(job=saved["job_id"], auto_screen_min_match=args.auto_screen_min_match)) \
+            if args.publish else _screen_only(db, user, saved["job_id"], args.auto_screen_min_match)
+    except HTTPException as error:  # the draft is saved either way; say what didn't happen
+        return {**saved, "note": f"Saved as a draft, but not published: {error.detail}"}
+    return {**saved, **result, "note": "Saved and published." if args.publish else "Saved as a draft with automatic screening on."}
+
+
+def _screen_only(db: Database, user: dict, job_id: str, threshold: float) -> dict:
+    from app.api.v1 import recruitment as recruitment_api
+    recruitment_api.update_job(job_id, db, user, {"auto_screen": True, "auto_screen_min_match": threshold})
+    return {"auto_screen": True, "auto_screen_min_match": threshold}
 
 
 def summarize_email_draft(db: Database, user: dict, args: EmailDraftArgs) -> str:
@@ -381,12 +420,61 @@ def summarize_shortlist(db: Database, user: dict, args: ShortlistArgs) -> str:
     move = " and move the eligible candidates to screening" if args.move_to_screening else ""
     top = f"the top {args.limit}" if args.limit else "a shortlist"
     return (f"Rank the {count} application(s) for \"{job['title']}\" against the job description and save {top}{move}. "
-            "Earlier shortlist results for this job are replaced.")
+            "Earlier shortlist results for this job are replaced. It runs in the background; you'll get a notification "
+            "when it's ready.")
 
 
 def prepare_shortlist(db: Database, user: dict, args: ShortlistArgs) -> ShortlistArgs:
     """Store the job's id, so confirming ranks the job the summary named even if jobs change in between."""
     return args.model_copy(update={"job": _job(db, args.job)["_id"]})
+
+
+def _publish_plan(db: Database, args: PublishArgs) -> tuple[dict, bool]:
+    """The job, and whether it still has to be published. Refuses what publishing would refuse, before HR confirms."""
+    from app.api.v1.recruitment import _validate_job_publish
+
+    job = _job(db, args.job)
+    if job.get("status") in ("closed", "archived"):
+        raise HTTPException(status_code=409, detail=f"\"{job['title']}\" is {job['status']}; closed or archived jobs can't be published.")
+    publish = job.get("status") != "published"
+    if publish:
+        _validate_job_publish(job)
+    elif args.auto_screen_min_match is None:
+        raise HTTPException(status_code=409, detail=f"\"{job['title']}\" is already published.")
+    return job, publish
+
+
+def summarize_publish(db: Database, user: dict, args: PublishArgs) -> str:
+    job, publish = _publish_plan(db, args)
+    parts = [f"Publish the job \"{job['title']}\" (now a draft): it opens for applications"] if publish else []
+    if args.auto_screen_min_match is not None:
+        parts.append(f"{'and turn' if publish else 'Turn'} on automatic screening for \"{job['title']}\": applicants with "
+                     f"{args.auto_screen_min_match:g}% match or more move to Screening by themselves (nobody is rejected)")
+    return " ".join(parts) + "."
+
+
+def prepare_publish(db: Database, user: dict, args: PublishArgs) -> PublishArgs:
+    """Store the job's id, so confirming publishes the job the summary named."""
+    return args.model_copy(update={"job": _job(db, args.job)["_id"]})
+
+
+def publish_job(db: Database, user: dict, args: PublishArgs) -> dict:
+    from app.api.v1 import recruitment as recruitment_api
+
+    job, publish = _publish_plan(db, args)  # it may have changed since the proposal
+    if publish:
+        recruitment_api.publish_job(job["_id"], db, user)  # validates, sets the public link, audits job_published
+    if args.auto_screen_min_match is not None:
+        recruitment_api.update_job(job["_id"], db, user, {"auto_screen": True, "auto_screen_min_match": args.auto_screen_min_match})
+    saved = db[JOBS].find_one({"_id": job["_id"]})
+    return {"job_title": saved["title"], "status": saved.get("status"), "auto_screen": bool(saved.get("auto_screen")),
+            "auto_screen_min_match": saved.get("auto_screen_min_match")}
+
+
+def guard_publish(args: PublishArgs, message: str) -> str | None:
+    if not _said(message, r"\bpublish|\bgo live\b|\bauto[- ]?screen|\bmatch"):
+        return "Ask for it explicitly, for example \"publish DevOps Engineer with 60% matching\"."
+    return None
 
 
 def shortlist_candidates(db: Database, user: dict, args: ShortlistArgs) -> dict:
@@ -472,6 +560,10 @@ def guard_stage(args: StageArgs, message: str) -> str | None:
 def guard_job_draft(args: JobDraftArgs, message: str) -> str | None:
     if not _said(message, r"\b(create|draft|new|add|open|post|set up)\b"):
         return "Ask for the job posting explicitly, for example \"create a job for Data Analyst\"."
+    if args.publish and not _said(message, r"\bpublish|\bgo live\b"):
+        return "Ask to publish it explicitly, for example \"create a job for Data Analyst and publish it\"."
+    if args.auto_screen_min_match is not None and not _said(message, r"\bauto[- ]?screen|\bmatch|\bscreen"):
+        return "Ask for automatic screening explicitly, for example \"... with 60% matching\"."
     return None
 
 
@@ -518,9 +610,11 @@ RECRUITMENT_TOOLS = [
          prepare_interview_schedule, uses_message=True),
     Tool("set_application_stage", "recruitment", "Propose moving one application to another stage. Needs confirmation. "
          "Candidates reach the interview stage by booking an interview instead.", HR, "write", StageArgs, set_application_stage, summarize_stage, guard=guard_stage),
-    Tool("create_job_draft", "recruitment", "Propose an unpublished job posting. Pass the title and only the details HR gave; "
-         "every other field (description, responsibilities, skills, experience, department, deadline) is drafted "
-         "automatically and HR reviews it on a card with Accept, Edit and Reject. Ask for the title if HR didn't give one.",
+    Tool("create_job_draft", "recruitment", "Propose a new job posting. Call it straight away with the title and only the "
+         "details HR gave; every other field (description, responsibilities, skills, experience, department, deadline) is "
+         "drafted automatically and the assistant asks HR about the rest itself, so never list questions yourself. HR "
+         "reviews it on a card with Accept, Edit and Reject. If HR also asked to publish it (and a match threshold), set "
+         "publish (and auto_screen_min_match): accepting then saves and publishes it. Ask only for a missing title.",
          HR, "write", JobDraftArgs, create_job_draft, summarize_job_draft, prepare=prepare_job_draft, guard=guard_job_draft,
          edit=edit_job_draft),
     Tool("draft_candidate_email", "recruitment", "Propose saving an email draft to a candidate (never sent here). No internal scores "
@@ -529,6 +623,10 @@ RECRUITMENT_TOOLS = [
          "the shortlist (optionally moving eligible ones to screening). Only when HR asks to rank or re-run it: applications are "
          "screened automatically, so for \"who should I shortlist\" use screening_results. Needs confirmation.", HR, "write", ShortlistArgs,
          shortlist_candidates, summarize_shortlist, prepare=prepare_shortlist, guard=guard_shortlist),
+    Tool("publish_job", "recruitment", "Propose publishing a draft job posting (it opens for applications), and/or turning on its "
+         "automatic screening with a match threshold (\"publish it with 60% matching criteria\"). For a job that already exists: "
+         "never draft a new one for this. Needs confirmation.", HR, "write", PublishArgs, publish_job, summarize_publish,
+         prepare=prepare_publish, guard=guard_publish),
     Tool("screening_results", "recruitment", "Automatic screening of a job's applicants, best match first: match %, the "
          "recommendation (shortlist, review, not a fit), stage, and whether the job's auto-screen rule moved them. Use it for "
          "\"who should I shortlist\", match scores and recommendations.", HR, "read", ScreeningArgs, screening_results),
@@ -537,3 +635,7 @@ RECRUITMENT_TOOLS = [
          "Needs confirmation.", HR, "write", AcceptScreeningArgs, accept_screening, summarize_accept_screening,
          prepare=prepare_accept_screening, guard=guard_accept_screening),
 ]
+
+from app.services.agent.interview_setup import INTERVIEW_TOOLS  # noqa: E402  (they use helpers above)
+
+RECRUITMENT_TOOLS += INTERVIEW_TOOLS

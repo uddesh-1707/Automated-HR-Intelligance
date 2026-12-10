@@ -39,6 +39,8 @@ SCHEDULER_JOBS = "scheduler_jobs"
 AGENT_CONVERSATIONS = "agent_conversations"
 AGENT_RUNS = "agent_runs"
 AGENT_ACTIONS = "agent_actions"
+EMBEDDING_CACHE = "embedding_cache"  # text vectors by hash of (model, dimensions, version, text): resume chunks, JD criteria
+SHORTLIST_RUNS = "shortlist_runs"  # shortlists ranked in the background (queued -> running -> done | failed)
 
 
 def new_id() -> str:
@@ -139,6 +141,13 @@ def create_indexes(db: Database) -> None:
     db[AGENT_CONVERSATIONS].create_index("updated_at", expireAfterSeconds=90 * 24 * 3600)  # idle chats kept 90 days
     db[AGENT_RUNS].create_index([("user_id", 1), ("created_at", -1)])
     db[AGENT_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # traces kept 90 days
+    from app.core.config import settings
+    db[EMBEDDING_CACHE].create_index("created_at", expireAfterSeconds=settings.embedding_cache_days * 24 * 3600)
+    # One shortlist run at a time per job: "active" is set only while it is queued or running.
+    db[SHORTLIST_RUNS].create_index("job_id", unique=True, name="one_active_run_per_job",
+                                    partialFilterExpression={"active": {"$eq": True}})
+    db[SHORTLIST_RUNS].create_index([("status", 1), ("created_at", 1)])
+    db[SHORTLIST_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)
     db[AGENT_ACTIONS].create_index([("user_id", 1), ("status", 1), ("created_at", -1)])
     db[AGENT_ACTIONS].create_index([("status", 1), ("expires_at", 1)])
     db[AGENT_ACTIONS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # the audit log keeps the record

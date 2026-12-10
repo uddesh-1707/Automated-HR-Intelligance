@@ -46,7 +46,7 @@ from app.schemas import (
     ShortlistRequest,
     SemanticSearchResult,
 )
-from app.services import screening
+from app.services import screening, shortlist_runs
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
@@ -62,7 +62,7 @@ from app.services.recruitment_agent import (
     AgentProviderError,
     run_recruitment_agent,
 )
-from app.services.semantic_matching import MatchingNotConfigured, OpenAIEmbeddingClient, PineconeVectorIndex
+from app.services.semantic_matching import MatchingNotConfigured, search_resumes, vector_index
 from pydantic import EmailStr, ValidationError
 
 router = APIRouter()
@@ -457,81 +457,12 @@ def archive_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     return job_response(db[JOBS].find_one({"_id": job_id}), db)
 
 
-def _shortlist_rows(db: MongoDatabase, job_id: str) -> list[dict]:
-    rows = []
-    for application in db[APPLICATIONS].find({"job_id": job_id, "shortlist_status": {"$exists": True}}):
-        candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
-        assessment = application.get("assessment") or {}
-        rows.append({
-            "application_id": application["_id"],
-            "candidate_name": candidate.get("name"),
-            "candidate_email": candidate.get("email"),
-            "rank": application.get("shortlist_rank"),
-            "status": application.get("shortlist_status"),
-            "score": assessment.get("overall"),
-            "explanation": assessment.get("explanation"),
-            "required_skills": assessment.get("required_skills", []),
-            "evidence_gaps": assessment.get("evidence_gaps", []),
-            "stage": application.get("stage"),
-        })
-    rows.sort(key=lambda row: (row["rank"] is None, row["rank"] or 0, -(row["score"] or 0)))
-    return rows
-
-
 @router.get("/jobs/{job_id}/shortlist")
 def get_shortlist(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return {"job_id": job_id, "limit": job.get("shortlist_limit"), "ran_at": job.get("shortlist_run_at"), "results": _shortlist_rows(db, job_id)}
-
-
-def run_shortlisting(db: MongoDatabase, job: dict, user: dict, limit: int | None, apply: bool, reassess: bool) -> dict:
-    """Assess every application against the job description, rank the eligible ones and persist the result."""
-    from app.services import shortlisting
-
-    job_id = job["_id"]
-    limit = limit or job.get("shortlist_limit") or settings.shortlist_default_limit
-    applications = [a for a in db[APPLICATIONS].find({"job_id": job_id}) if a.get("stage") not in ("hired", "rejected")]
-    if not applications:
-        raise HTTPException(status_code=409, detail="This job has no applications to shortlist yet.")
-    embedder, llm = shortlisting.default_services()
-    assessed = []
-    for application in applications:
-        assessment = application.get("assessment")
-        if reassess or not assessment or assessment.get("version") != shortlisting.VERSION:
-            candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
-            assessment = shortlisting.assess_resume_file(job, candidate, application, embedder, llm)
-        assessed.append((application, assessment))
-    rows = shortlisting.rank_and_status(assessed, limit)
-    now = datetime.now(timezone.utc)
-    moved = 0
-    for row in rows:
-        application = row["application"]
-        update = {
-            "assessment": row["assessment"], **screening.summary_fields(row["assessment"]),
-            "shortlist_status": row["status"], "shortlist_rank": row["rank"],
-            "shortlist_assessed_at": now, "updated_at": now,
-        }
-        if apply and row["status"] == "shortlisted" and application.get("stage") == "needs_review":
-            update.update(stage="screening", pipeline_status="Shortlisted from resume screening")
-            moved += 1
-            db[AUDIT_LOGS].insert_one({
-                "event": "application_shortlisted_from_resume", "application_id": application["_id"], "job_id": job_id,
-                "rank": row["rank"], "score": row["assessment"]["overall"], "user_id": user["_id"], "created_at": now,
-            })
-        # The summary and questions described the old assessment: the background job writes new ones.
-        db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": update, "$unset": {"screening": ""}})
-    db[JOBS].update_one({"_id": job_id}, {"$set": {"shortlist_limit": limit, "shortlist_run_at": now}})
-    counts: dict[str, int] = {}
-    for row in rows:
-        counts[row["status"]] = counts.get(row["status"], 0) + 1
-    return {
-        "job_id": job_id, "limit": limit, "ran_at": now, "counts": counts, "moved_to_screening": moved,
-        "semantic_used": any(row["assessment"].get("semantic_used") for row in rows),
-        "llm_used": any(row["assessment"].get("llm_used") for row in rows),
-        "results": _shortlist_rows(db, job_id),
-    }
+    return {"job_id": job_id, "limit": job.get("shortlist_limit"), "ran_at": job.get("shortlist_run_at"), "results": shortlist_runs.shortlist_rows(db, job_id)}
 
 
 @router.get("/jobs/{job_id}/screening")
@@ -557,12 +488,18 @@ def accept_screening(job_id: str, data: ScreeningAccept, db: MongoDatabase, user
     return screening.accept(db, user, job_id, data.application_ids, data.expected)
 
 
-@router.post("/jobs/{job_id}/shortlist")
+@router.post("/jobs/{job_id}/shortlist", status_code=status.HTTP_202_ACCEPTED)
 def run_shortlist(job_id: str, data: ShortlistRequest, db: MongoDatabase, user: HRUser) -> dict:
+    """Start ranking the job's applications in the background; returns the run (poll it, or wait for the notification)."""
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return run_shortlisting(db, job, user, data.limit, data.apply, data.reassess)
+    return shortlist_runs.start(db, user, job, data.limit, data.apply, data.reassess)
+
+
+@router.get("/shortlist-runs/{run_id}")
+def get_shortlist_run(run_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    return shortlist_runs.get(db, run_id)
 
 
 def _delete_application_data(db: MongoDatabase, application: dict) -> None:
@@ -590,7 +527,7 @@ def _delete_application_data(db: MongoDatabase, application: dict) -> None:
         logger.warning("Could not remove resume file for deleted application %s", application_id)
     if settings.pinecone_api_key:
         try:
-            PineconeVectorIndex().delete_application_vectors(application_id)
+            vector_index().delete_application_vectors(application_id)
         except Exception:
             logger.warning("Could not remove resume vectors for deleted application %s", application_id)
     db[INTERVIEWS].delete_many({"application_id": application_id})
@@ -977,8 +914,7 @@ def semantic_search(
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     try:
-        embedding = OpenAIEmbeddingClient().embed([data.query])[0]
-        matches = PineconeVectorIndex().query(embedding, job_id=job_id, top_k=data.limit * 3)
+        matches = search_resumes(db, job_id, data.query, data.limit * 3)
     except MatchingNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except Exception as exc:
@@ -986,13 +922,16 @@ def semantic_search(
         raise HTTPException(status_code=502, detail="Semantic search is temporarily unavailable.")
     results = []
     seen = set()
+    wanted = list({m["metadata"].get("application_id") for m in matches if m["metadata"].get("application_id")})
+    applications = {a["_id"]: a for a in db[APPLICATIONS].find({"_id": {"$in": wanted}, "job_id": job_id})}
+    candidates = {c["_id"]: c for c in db[CANDIDATES].find({"_id": {"$in": [a["candidate_id"] for a in applications.values()]}})}
     for match in matches:
         metadata = match["metadata"]
         application_id = metadata.get("application_id")
         if not application_id or application_id in seen:
             continue
-        application = db[APPLICATIONS].find_one({"_id": application_id, "job_id": job_id})
-        candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) if application else None
+        application = applications.get(application_id)
+        candidate = candidates.get(application["candidate_id"]) if application else None
         if application is None or candidate is None:
             continue
         seen.add(application_id)

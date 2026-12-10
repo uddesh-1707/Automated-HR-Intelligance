@@ -206,7 +206,14 @@ JOBS = (
     Job("agent_actions_sweep", timedelta(minutes=5), lambda db: _sweep_agent_actions(db)),
     Job("rescreen_applications", timedelta(minutes=5), lambda db: _rescreen_applications(db)),
     Job("leave_escalations", timedelta(minutes=30), lambda db: _escalate_leave(db)),
+    Job("shortlist_runs_recovery", timedelta(minutes=5), lambda db: _recover_shortlist_runs(db)),
 )
+
+
+def _recover_shortlist_runs(db: Database) -> dict[str, int]:
+    from app.services.shortlist_runs import recover
+
+    return recover(db)
 
 
 def _escalate_leave(db: Database) -> int:

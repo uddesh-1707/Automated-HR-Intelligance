@@ -18,7 +18,7 @@ from pathlib import Path
 from pymongo.database import Database
 
 from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, JOBS
-from app.services import shortlisting
+from app.services import embedding_cache, shortlisting
 from app.services.resume_parser import extract_text, parse_resume
 
 logger = logging.getLogger(__name__)
@@ -217,6 +217,7 @@ def screen(db: Database, application_id: str, *, reassess: bool = False, text: s
     if job is None:
         return application
     embedder, llm = shortlisting.default_services()
+    embedder = embedding_cache.cached(db, embedder)  # chunks and job criteria embedded before are not sent again
     if text is None:
         text = _resume_text(application)
     assessment = application.get("assessment")
@@ -227,7 +228,9 @@ def screen(db: Database, application_id: str, *, reassess: bool = False, text: s
                                                               "$unset": {"screening_stale": "", "screening_claimed_at": ""}})
         raise ResumeUnavailable(message)
     if reassessed:
-        assessment = (shortlisting.assess_candidate(job, parse_resume(text), text, embedder=embedder, llm=llm) if text
+        name = (db[CANDIDATES].find_one({"_id": application.get("candidate_id")}, {"name": 1}) or {}).get("name")
+        assessment = (shortlisting.assess_candidate(job, parse_resume(text), text, embedder=embedder, llm=llm,
+                                                    chunks=shortlisting.matching_chunks(text, name)) if text
                       else shortlisting.failed_assessment("The resume file could not be read."))
     update = {
         "assessment": assessment, "assessment_status": assessment["eligibility"], **summary_fields(assessment),

@@ -152,12 +152,158 @@ function JobDraftCard({ action, onChange }) {
   );
 }
 
-/** One proposed change. Nothing happens until the person presses Confirm (Accept for a job draft). */
+const ROUND_TYPES = ["technical", "phone", "video", "onsite", "other"];
+
+function roundsForm(rounds) {
+  return rounds.map(round => ({
+    name: round.name, interview_type: round.interview_type, duration_minutes: String(round.duration_minutes),
+    interviewers: (round.interviewers || []).join(", "), location: round.location || "", requires_hr: Boolean(round.requires_hr)
+  }));
+}
+
+function roundsBody(form) {
+  return form.map(round => ({
+    name: round.name.trim(), interview_type: round.interview_type, duration_minutes: Number(round.duration_minutes),
+    interviewers: round.interviewers.split(/[\s,;]+/).map(email => email.trim()).filter(Boolean),
+    interviewer_names: [], location: round.location.trim() || null, requires_hr: round.requires_hr
+  }));
+}
+
+/**
+ * A job's interview rounds, as the Recruitment specialist proposed them after asking People who could interview and
+ * Time who is on leave. HR accepts (saves the rounds, and prepares the first round's schedule when asked), edits or
+ * rejects. Nothing is saved before Accept and nothing is booked until the plan is confirmed.
+ */
+function RoundsCard({ action, onChange }) {
+  const args = action.args;
+  const suggested = args.assumed || [];
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(() => roundsForm(args.rounds));
+  const [scheduleAfter, setScheduleAfter] = useState(Boolean(args.schedule_after));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const tag = index => suggested.includes(`interviewers:${index}`) ? <small className="job-suggested">Suggested</small> : null;
+
+  async function decide(kind) {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await apiRequest(`/agent/actions/${action.id}/${kind}`, { method: "POST" });
+      onChange(updated);
+      if (updated.status === "executed") emitDataChanged("agent");
+    } catch (err) {
+      setError(err.message);
+      onChange(afterError(action, err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEdit() {
+    setForm(roundsForm(args.rounds));
+    setScheduleAfter(Boolean(args.schedule_after));
+    setError("");
+    setEditing(true);
+  }
+
+  function change(index, key, value) {
+    setForm(current => current.map((round, i) => (i === index ? { ...round, [key]: value } : round)));
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await apiRequest(`/agent/actions/${action.id}`, { method: "PATCH", body: { args: { rounds: roundsBody(form), schedule_after: scheduleAfter } } });
+      onChange(updated);
+      setEditing(false);
+    } catch (err) {
+      setError(err.message);  // the form stays open so nothing typed is lost
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="agent-action agent-action-proposed agent-job-draft agent-rounds" aria-label="Interview rounds">
+      <div className="eyebrow">INTERVIEW ROUNDS · NEEDS YOUR DECISION</div>
+      <h3>{args.job_title || "Interview rounds"}</h3>
+      {editing ? (
+        <form onSubmit={save} aria-label="Edit interview rounds">
+          {form.map((round, index) => (
+            <fieldset key={index} className="agent-round-edit">
+              <legend>Round {index + 1}</legend>
+              <label>Name<input aria-label={`Round ${index + 1} name`} value={round.name} onChange={e => change(index, "name", e.target.value)} required /></label>
+              <label>Minutes<input aria-label={`Round ${index + 1} minutes`} type="number" min="15" max="240" value={round.duration_minutes} onChange={e => change(index, "duration_minutes", e.target.value)} required /></label>
+              <label>Type<select aria-label={`Round ${index + 1} type`} value={round.interview_type} onChange={e => change(index, "interview_type", e.target.value)}>
+                {ROUND_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
+              </select></label>
+              <label>Interviewers (work emails)<input aria-label={`Round ${index + 1} interviewers`} value={round.interviewers} onChange={e => change(index, "interviewers", e.target.value)} /></label>
+              {(round.interview_type === "video" || round.interview_type === "onsite") &&
+                <label>Link or location<input aria-label={`Round ${index + 1} location`} value={round.location} onChange={e => change(index, "location", e.target.value)} required /></label>}
+              {form.length > 1 && <button type="button" className="button button-quiet danger-text" disabled={busy} onClick={() => setForm(current => current.filter((_, i) => i !== index))}>Remove round</button>}
+            </fieldset>
+          ))}
+          {form.length < 6 && <button type="button" className="button button-quiet" disabled={busy}
+            onClick={() => setForm(current => [...current, { name: "", interview_type: "technical", duration_minutes: "60", interviewers: "", location: "", requires_hr: false }])}>Add round</button>}
+          <label className="agent-round-check"><input type="checkbox" checked={scheduleAfter} onChange={e => setScheduleAfter(e.target.checked)} /> Prepare the first round's schedule after Accept</label>
+          {error && <small className="agent-action-error">{error}</small>}
+          <div className="form-actions">
+            <button type="button" className="button button-quiet" disabled={busy} onClick={() => setEditing(false)}>Discard edits</button>
+            <button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
+          </div>
+        </form>
+      ) : <>
+        <ol className="agent-rounds-list">
+          {args.rounds.map((round, index) => (
+            <li key={`${round.name}-${index}`}>
+              <strong>{round.name}</strong> · {round.duration_minutes} min · {round.interview_type}{round.requires_hr ? " · HR" : ""}
+              <div>Interviewers {tag(index)}: {round.interviewers?.length ? round.interviewers.join(", ") : <span className="agent-action-error">none yet: press Edit</span>}</div>
+              {round.location && <div>Where: {round.location}</div>}
+            </li>
+          ))}
+        </ol>
+        {args.rounds.length > 1 && <small className="muted">Each round needs a pass in the one before it.</small>}
+        {args.notes?.length > 0 && <ul className="agent-rounds-notes">{args.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+        {args.schedule_after && <p className="muted">After Accept, the {args.rounds[0]?.name} schedule is prepared for you to review. Nothing is booked until you confirm it.</p>}
+        {error && <small className="agent-action-error">{error}</small>}
+        <div className="form-actions">
+          <button type="button" className="button button-quiet danger-text" disabled={busy} onClick={() => decide("cancel")}>Reject</button>
+          <button type="button" className="button button-quiet" disabled={busy} onClick={startEdit}>Edit</button>
+          <button type="button" className="button button-primary" disabled={busy} onClick={() => decide("confirm")}>{busy ? "Working…" : "Accept"}</button>
+        </div>
+      </>}
+    </div>
+  );
+}
+
+/** The schedule prepared when HR accepted the rounds: loaded from the plan, so it shows what is booked now. */
+function ActionPlan({ planId }) {
+  const [plan, setPlan] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    apiRequest(`/interviews/scheduling-plans/${planId}`).then(loaded => { if (live) setPlan(loaded); })
+      .catch(err => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, [planId]);
+  if (error) return <small className="agent-action-error">The prepared schedule couldn't be loaded: {error}</small>;
+  return plan ? <PlanCard plan={plan} onChange={setPlan} /> : <small className="muted">Loading the prepared schedule…</small>;
+}
+
+/** One proposed change. Nothing happens until the person presses Confirm (Accept for a job draft or interview rounds). */
 function ActionCard({ action, onChange }) {
   if (action.status === "proposed" && action.editable && action.args && action.tool === "create_job_draft") {
     return <JobDraftCard action={action} onChange={onChange} />;
   }
-  return <DecisionCard action={action} onChange={onChange} />;
+  if (action.status === "proposed" && action.editable && action.args && action.tool === "set_interview_rounds") {
+    return <RoundsCard action={action} onChange={onChange} />;
+  }
+  return <>
+    <DecisionCard action={action} onChange={onChange} />
+    {action.status === "executed" && action.result?.plan_id && <ActionPlan planId={action.result.plan_id} />}
+  </>;
 }
 
 function DecisionCard({ action, onChange }) {
@@ -184,9 +330,11 @@ function DecisionCard({ action, onChange }) {
     <div className={`agent-action agent-action-${action.status}`} aria-label="Suggested change">
       <div className="eyebrow">{open ? "NEEDS YOUR CONFIRMATION" : action.status.toUpperCase()}</div>
       <p>{action.summary}</p>
-      {action.status === "executed" && (action.tool === "create_job_draft"
-        ? <small className="muted">Done. Saved as a draft: publish it from <a href="/recruitment">Recruitment</a>.</small>
-        : <small className="muted">Done.</small>)}
+      {action.status === "executed" && (action.result?.note
+        ? <small className="muted">{action.result.note}</small>
+        : action.tool === "create_job_draft"
+          ? <small className="muted">Done. Saved as a draft: publish it from <a href="/recruitment">Recruitment</a>.</small>
+          : <small className="muted">Done.</small>)}
       {action.error && <small className="agent-action-error">{action.error}</small>}
       {error && !action.error && <small className="agent-action-error">{error}</small>}
       {open && (

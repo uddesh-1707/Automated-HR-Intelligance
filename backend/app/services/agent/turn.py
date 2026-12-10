@@ -68,7 +68,13 @@ class Turn:
         if self.proposals:
             raise HTTPException(status_code=409, detail="Let's do one change at a time: confirm or cancel the first one.")
         try:
-            self.tool(name)
+            tool = self.tool(name)
+            if tool.collaborate:  # ask the other specialists first (only when the person's own words ask for it)
+                checked = actions.validate_args(tool, args)
+                problem = tool.guard(checked, self.message) if tool.guard else None
+                if problem:
+                    raise HTTPException(status_code=422, detail=problem)
+                args = tool.collaborate(self, checked).model_dump(mode="json")
             proposal = actions.propose(self.db, self.user, name, args, conversation_id=self.conversation_id, run_id=self.trace.id,
                                        message=self.message)
         except HTTPException as error:

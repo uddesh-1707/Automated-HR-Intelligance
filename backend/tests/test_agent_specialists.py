@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.database import get_database
-from app.models import AGENT_ACTIONS, AGENT_CONVERSATIONS, AGENT_RUNS, APPLICATIONS, AUDIT_LOGS, INTERVIEW_PLANS, INTERVIEWS
+from app.models import AGENT_ACTIONS, AGENT_CONVERSATIONS, AGENT_RUNS, APPLICATIONS, AUDIT_LOGS, INTERVIEW_PLANS, INTERVIEWS, JOBS
 from app.services import attendance as attendance_service
 from app.services import job_suggestions
 from app.services.agent import supervisor
@@ -776,3 +776,119 @@ def test_the_interviewers_the_agents_found_go_into_the_plan(client, admin_header
     plan = db[INTERVIEW_PLANS].find_one({})
     assert len(reply["plans"]) == 1 and plan["round"]["required_interviewers"] == ["dev@example.com"]
     assert plan["instruction"] == message  # the plan still follows HR's own words, never the model's
+
+
+# --- Publishing a job from the assistant ---------------------------------------------------------
+
+def _draft_job(client, headers, title, **fields):
+    response = client.post("/api/v1/recruitment/jobs", headers=headers, json={"title": title, **fields})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def _confirm(client, headers, action):
+    response = client.post(f"/api/v1/agent/actions/{action['id']}/confirm", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_publish_a_draft_with_a_match_threshold(client, admin_headers, db):
+    # Reported by the user: "publish it with 60% matching criteria" made the assistant ask for a whole new job posting.
+    job_id = _draft_job(client, admin_headers, "Platform Engineer", description="Run the platform.")
+    reply = _chat(client, admin_headers, "publish Platform Engineer with 60% matching criteria")
+    assert reply["specialist"] == "recruitment" and [a["tool"] for a in reply["actions"]] == ["publish_job"]
+    assert "60% match or more move to Screening" in reply["actions"][0]["summary"]
+    assert db[JOBS].find_one({"_id": job_id})["status"] == "draft"  # nothing happens before Confirm
+    _confirm(client, admin_headers, reply["actions"][0])
+    job = db[JOBS].find_one({"_id": job_id})
+    assert job["status"] == "published" and job["public_token"]
+    assert job["auto_screen"] is True and job["auto_screen_min_match"] == 60
+    assert db[AUDIT_LOGS].find_one({"event": "job_published", "job_id": job_id})
+    # Already published: only the threshold can change; publishing again is refused.
+    again = _chat(client, admin_headers, "publish Platform Engineer")
+    assert again["actions"] == [] and "already published" in again["reply"]
+    threshold = _chat(client, admin_headers, "publish Platform Engineer with 75% match")
+    _confirm(client, admin_headers, threshold["actions"][0])
+    assert db[JOBS].find_one({"_id": job_id})["auto_screen_min_match"] == 75
+
+
+def test_publish_it_means_the_job_drafted_in_this_chat(client, admin_headers, db):
+    first = _chat(client, admin_headers, "create a job for Data Engineer with description: Build pipelines.")
+    draft = next(a for a in first["actions"] if a["tool"] == "create_job_draft")
+    db[AGENT_ACTIONS].update_one({"_id": draft["id"]}, {"$set": {"awaiting": None, "status": "executed"}})
+    _draft_job(client, admin_headers, "Data Engineer", description="Build pipelines.")
+    reply = _chat(client, admin_headers, "publish it with 60% matching criteria", first["conversation_id"])
+    assert [a["tool"] for a in reply["actions"]] == ["publish_job"] and "Data Engineer" in reply["actions"][0]["summary"]
+
+
+def test_publishing_is_refused_when_the_job_cannot_be_published(client, admin_headers, db):
+    _draft_job(client, admin_headers, "Empty Role")  # no description or responsibilities
+    reply = _chat(client, admin_headers, "publish Empty Role")
+    assert reply["actions"] == [] and "description" in reply["reply"].lower()
+    nothing = _chat(client, admin_headers, "publish it")  # nothing drafted in this chat
+    assert nothing["actions"] == [] and "Which job should I publish" in nothing["reply"]
+    assert supervisor.route("publish the leave policy", {"role": "admin"}) != "recruitment"
+
+
+def test_the_model_can_publish_only_when_the_person_asked(client, admin_headers, monkeypatch, db):
+    _draft_job(client, admin_headers, "Platform Engineer", description="Run the platform.")
+    fake = ScriptedLLM([_call("publish_job", job="Platform Engineer", auto_screen_min_match=60), _say("Not published.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, admin_headers, "how is the Platform Engineer job looking?")
+    assert reply["actions"] == [] and "Ask for it explicitly" in fake.calls[1]["messages"][-1]["content"]
+    fake = ScriptedLLM([_call("publish_job", job="Platform Engineer", auto_screen_min_match=60), _say("Press Confirm.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    reply = _chat(client, admin_headers, "publish it with 60% matching criteria")
+    assert [a["tool"] for a in reply["actions"]] == ["publish_job"]
+    assert "publish_job" in fake.calls[0]["tools"] and "create_job_draft" in fake.calls[0]["tools"]
+
+
+def test_the_model_sees_what_became_of_earlier_cards(client, admin_headers, db, monkeypatch):
+    # Reported by the user: after "Save the job posting DevOps Engineer ... Done", "publish it with 60% matching
+    # criteria" got "I need the job details to create the draft" three times: the model only saw its own earlier
+    # question, never that the draft was saved (that happens on the card, outside the chat text).
+    first = _chat(client, admin_headers, "create a job for Data Engineer with description: Build pipelines.")
+    draft = next(a for a in first["actions"] if a["tool"] == "create_job_draft")
+    db[AGENT_ACTIONS].update_one({"_id": draft["id"]}, {"$set": {"awaiting": None, "status": "executed"}})
+    fake = ScriptedLLM([_call("publish_job", job="Data Engineer", auto_screen_min_match=60), _say("Press Confirm.")])
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: fake)
+    _draft_job(client, admin_headers, "Data Engineer", description="Build pipelines.")
+    _chat(client, admin_headers, "publish it with 60% matching criteria", first["conversation_id"])
+    earlier = [m["content"] for m in fake.calls[0]["messages"] if m["role"] == "assistant"]
+    assert any("[Action card: Save the job posting \"Data Engineer\"" in text and "Status: DONE." in text for text in earlier)
+    assert "check list_jobs" in fake.calls[0]["messages"][0]["content"]
+
+
+def test_create_and_publish_a_job_in_one_message(client, admin_headers, db):
+    # Reported by the user ("where is confirm option?"): "create a job post for DevOps Engineer, publish it with
+    # 60% matching criteria" gave a list of questions and no card. One card now drafts it, and accepting publishes it.
+    reply = _chat(client, admin_headers, "create a job post for DevOps Engineer, publish it with 60% matching criteria")
+    assert [a["tool"] for a in reply["actions"]] == ["create_job_draft"]
+    action = reply["actions"][0]
+    assert action["args"]["publish"] is True and action["args"]["auto_screen_min_match"] == 60
+    assert "publishes it" in action["summary"] and "60% match or more" in action["summary"]
+    assert db[JOBS].find_one({"title": "DevOps Engineer"}) is None  # nothing before Accept
+    edited = client.patch(f"/api/v1/agent/actions/{action['id']}", headers=admin_headers,
+                          json={"args": {"description": "Run our cloud platform and CI/CD."}}).json()
+    assert "Then publish it" in edited["summary"] and "60% match or more" in edited["summary"]
+    result = _confirm(client, admin_headers, action)
+    job = db[JOBS].find_one({"title": "DevOps Engineer"})
+    assert job["status"] == "published" and job["auto_screen"] is True and job["auto_screen_min_match"] == 60, result
+
+
+def test_a_draft_that_cannot_be_published_is_still_saved(client, admin_headers, db):
+    from app.services.agent import recruitment_tools as rt
+    args = rt.JobDraftArgs(title="Site Reliability Engineer", publish=True, auto_screen_min_match=70)
+    user = db["users"].find_one({"role": "admin"})
+    result = rt.create_job_draft(db, user, args)  # no description: the job can't be published
+    job = db[JOBS].find_one({"title": "Site Reliability Engineer"})
+    assert job["status"] == "draft" and "not published" in result["note"]
+
+
+def test_publish_flags_need_the_persons_own_words():
+    from app.services.agent import recruitment_tools as rt
+    assert rt.guard_job_draft(rt.JobDraftArgs(title="Data Analyst", publish=True), "create a job for Data Analyst")
+    assert rt.guard_job_draft(rt.JobDraftArgs(title="Data Analyst", auto_screen_min_match=60), "create a job for Data Analyst and publish it")
+    assert rt.guard_job_draft(rt.JobDraftArgs(title="Data Analyst", publish=True, auto_screen_min_match=60),
+                              "create a job for Data Analyst, publish it with 60% matching") is None
+    assert rt.guard_job_draft(rt.JobDraftArgs(title="Data Analyst"), "create a job for Data Analyst") is None

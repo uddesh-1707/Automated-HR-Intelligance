@@ -53,10 +53,11 @@ LLM_HIDDEN_KEYS = frozenset({"reason", "note", "body", "feedback", "parsed_resum
 DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("recruitment", re.compile(
         r"\b(candidates?|resumes?|cvs?|applicants?|jobs?(?! titles?\b)|openings?|postings?|vacanc(y|ies)|"
-        r"interviews?|interviewers?|shortlist\w*|hiring|recruit\w*|pipeline|(?:new|open|vacant) positions?|screening\s+(?:results?|recommendations?|ranking|scores?|list)|"
+        r"interviews?|interviewers?|(?:interview|technical|tech|hr|coding|final|manager|design)\s+rounds?|shortlist\w*|hiring|recruit\w*|pipeline|(?:new|open|vacant) positions?|screening\s+(?:results?|recommendations?|ranking|scores?|list)|"
         r"(?:accept|apply|approve)\s+(?:all\s+)?(?:the\s+)?(?:screening\s+)?recommendations?|best match(?:es)?|"
         r"(?:re)?schedul\w*\b.{0,40}\b(?:interviews?|rounds?|tech(?:nical)?|candidates?)|"
-        r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?)\b|(?<!leave )(?<!my )\bapplications?\b", re.I)),
+        r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?)\b|(?<!leave )(?<!my )\bapplications?\b|"
+        r"\bpublish\w*\b(?!.*\bpolic)", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holidays?|time off|vacation|balance|cl|sl|el|casual|sick|earned|days? off|wfh|away|out of office|cancel)\b", re.I)),
     ("attendance", re.compile(r"\b(attendance|check(?:\s+me)?[\s-]?in|check(?:\s+me)?[\s-]?out|clock(ed)? ?(in|out)|late|present|absent|lop|working hours)\b", re.I)),
     ("payroll", re.compile(r"\b(pay ?slips?|payroll|salary|pay|tds|net pay|ctc|deductions?|pf|get paid|pay ?day)\b", re.I)),
@@ -397,7 +398,7 @@ def chat(db: Database, user: dict, message: str, conversation_id: str | None = N
             return _answer_job_question(db, user, conversation, waiting, message)
     greeting = bool(GREETING.match(message))
     trace = store.RunTrace(user, conversation["_id"])
-    history = store.history_messages(conversation)
+    history = store.history_messages(conversation, db=db)
     model = None
 
     client = None

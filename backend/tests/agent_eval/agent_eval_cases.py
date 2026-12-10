@@ -203,7 +203,9 @@ HR_COMMON = [
     ("Schedule Technical Interview 2 for the Workflow Engineer candidates", "recruitment", "prepare_interview_schedule"),
     ("book round 2 interviews for passed candidates of Workflow Engineer", "recruitment", "prepare_interview_schedule"),
     ("reschedule Pallavi's interview to next week", "recruitment", "prepare_interview_schedule"),
-    ("schedule interviews for Data Analyst next week", "recruitment", "prepare_interview_schedule"),
+    # Changed on purpose (2026-12-11): Data Analyst has no interview rounds, which used to end in "Configure rounds before
+    # scheduling"; the assistant now offers the rounds card first (and prepares the plan when HR accepts it).
+    ("schedule interviews for Data Analyst next week", "recruitment", "set_interview_rounds"),
     ("how do I schedule an interview", "recruitment", None),  # a question, not an instruction
     # Recruitment: shortlisting (proposal)
     ("shortlist candidates for Workflow Engineer", "recruitment", "shortlist_candidates"),
@@ -225,6 +227,11 @@ HR_COMMON = [
     ("reject application {app}", "recruitment", "set_application_stage"),
     ("reject {app}", "recruitment", "set_application_stage"),  # the ref is an application, not a leave request
     ("reject Ravi Kumar", "recruitment", "search_applications"),  # a name, not leave: look the candidate up, then propose
+    ("publish Workflow Engineer with 60% matching criteria", "recruitment", "publish_job"),  # an existing job: never a new draft
+    ("publish the job posting for Data Analyst", "recruitment", "publish_job"),
+    # Recruitment: interview steps (rounds card, a job without rounds, outcomes)
+    ("set up interview rounds for Data Analyst", "recruitment", "set_interview_rounds"),
+    ("Ravi Kumar passed Technical Interview 1", "recruitment", "record_interview_outcome"),
     ("mark candidate {app} as offer", "recruitment", "set_application_stage"),
     ("move candidate {app} to hired", "recruitment", "set_application_stage"),
     ("move application {app}", "recruitment", None),  # no stage: ask

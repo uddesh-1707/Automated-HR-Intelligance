@@ -166,3 +166,70 @@ class _FreeCalendar:
 
     def is_available(self, *_args, **_kwargs):
         return True, None
+
+
+def test_llm_publishes_the_job_drafted_earlier(company, client, admin_headers, monkeypatch):  # noqa: F811
+    """The user's chat: a draft saved through its card, then "publish it with 60% matching criteria"."""
+    from app.core.config import settings
+    from app.models import AGENT_ACTIONS
+    db, users, _values = company
+    monkeypatch.setattr(settings, "agent_llm_routing", True)
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: None)  # the draft turn runs on the rules path
+    first = supervisor.chat(db, users["admin"], "create a job for DevOps Engineer with description: Run our cloud platform.")
+    draft = next(a for a in first["actions"] if a["tool"] == "create_job_draft")
+    db[AGENT_ACTIONS].update_one({"_id": draft["id"]}, {"$set": {"awaiting": None, "status": "executed"}})
+    created = client.post("/api/v1/recruitment/jobs", headers=admin_headers,
+                          json={"title": "DevOps Engineer", "description": "Run our cloud platform."})
+    assert created.status_code == 201, created.text
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: LIVE_CLIENT)
+    reply = supervisor.chat(db, users["admin"], "publish it with 60% matching criteria", first["conversation_id"])
+    print(f"\npublish: {[a['tool'] for a in reply['actions']]} {[a['summary'] for a in reply['actions']]}\n{reply['reply']}")
+    assert [a["tool"] for a in reply["actions"]] == ["publish_job"]
+    assert "60% match" in reply["actions"][0]["summary"]
+
+
+def test_llm_drafts_and_publishes_in_one_message(company, monkeypatch):  # noqa: F811
+    """The user's chat ("where is confirm option?"): the model answered with its own questions and no card."""
+    from app.core.config import settings
+    db, users, _values = company
+    monkeypatch.setattr(settings, "agent_llm_routing", True)
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: LIVE_CLIENT)
+    reply = supervisor.chat(db, users["admin"], "create a job post for DevOps Engineer, publish it with 60% matching criteria")
+    print(f"\ndraft+publish: {[(a['tool'], a['args']) for a in reply['actions']]}\n{reply['reply']}")
+    assert [a["tool"] for a in reply["actions"]] == ["create_job_draft"]
+    args = reply["actions"][0]["args"]
+    assert args.get("publish") is True and args.get("auto_screen_min_match") == 60
+
+
+def test_llm_sets_up_rounds_when_a_job_has_none(company, monkeypatch):  # noqa: F811
+    """Scheduling a job with no rounds: the model proposes the rounds card (to schedule after Accept)."""
+    from app.core.config import settings
+    db, users, _values = company
+    monkeypatch.setattr(settings, "agent_llm_routing", True)
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: LIVE_CLIENT)
+    reply = supervisor.chat(db, users["admin"], "schedule interviews for the Data Analyst candidates next week")
+    print(f"\nrounds: {[(a['tool'], a['summary']) for a in reply['actions']]} consulted={reply['consulted']}\n{reply['reply']}")
+    assert reply["mode"] == "llm", "the model did not answer (rate limited?): the rules fallback does not count"
+    assert [a["tool"] for a in reply["actions"]] == ["set_interview_rounds"]
+    assert reply["actions"][0]["args"]["schedule_after"] is True
+
+
+def test_llm_records_an_interview_outcome(company, monkeypatch):  # noqa: F811
+    from datetime import datetime, timedelta, timezone
+    from app.core.config import settings
+    from app.models import APPLICATIONS, INTERVIEWS
+    db, users, values = company
+    application = db[APPLICATIONS].find_one({"_id": values["app"]})
+    db[INTERVIEWS].insert_one({
+        "_id": "live-interview", "application_id": application["_id"], "candidate_id": application["candidate_id"],
+        "job_id": application["job_id"], "round_id": "technical-1", "round_name": "Technical Interview 1",
+        "starts_at": datetime.now(timezone.utc) - timedelta(hours=4), "duration_minutes": 60, "timezone": "UTC",
+        "interview_type": "technical", "interviewers": ["Interviewer"], "interviewer_emails": ["interviewer@example.com"],
+        "status": "scheduled", "outcome": "pending_evaluation", "evaluation_notes": ""})
+    monkeypatch.setattr(settings, "agent_llm_routing", True)
+    monkeypatch.setattr(supervisor, "get_llm_client", lambda: LIVE_CLIENT)
+    reply = supervisor.chat(db, users["admin"], "Pallavi cleared her first technical interview, strong on system design")
+    print(f"\noutcome: {[(a['tool'], a['summary']) for a in reply['actions']]}\n{reply['reply']}")
+    assert reply["mode"] == "llm", "the model did not answer (rate limited?): the rules fallback does not count"
+    assert [a["tool"] for a in reply["actions"]] == ["record_interview_outcome"]
+    assert "as passed" in reply["actions"][0]["summary"]

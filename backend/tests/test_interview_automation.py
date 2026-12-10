@@ -450,9 +450,14 @@ def test_shortlist_endpoint_ranks_limits_and_reports_unreadable_resumes(client, 
 
     Path(database(client)["applications"].find_one({"_id": broken})["resume_path"]).write_bytes(b"\xff\xfe\x00 damaged")
 
+    # Changed on purpose (2026-12-11): ranking runs in the background, so the request answers 202 with the run; the
+    # results are read from the run and from GET .../shortlist (tests run the worker inline: conftest).
     result = client.post(f"/api/v1/recruitment/jobs/{job_id}/shortlist", headers=admin_headers, json={"limit": 1, "apply": True})
-    assert result.status_code == 200, result.text
-    body = result.json()
+    assert result.status_code == 202, result.text
+    run = client.get(f"/api/v1/recruitment/shortlist-runs/{result.json()['id']}", headers=admin_headers).json()
+    assert run["status"] == "done" and run["applications"] == 4
+    body = {**client.get(f"/api/v1/recruitment/jobs/{job_id}/shortlist", headers=admin_headers).json(),
+            "moved_to_screening": run["summary"]["moved_to_screening"]}
     by_id = {row["application_id"]: row for row in body["results"]}
     assert by_id[strong]["status"] == "shortlisted" and by_id[strong]["rank"] == 1
     assert by_id[ok]["status"] == "eligible" and by_id[ok]["rank"] == 2  # eligible, beyond the configured limit

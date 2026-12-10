@@ -128,3 +128,8 @@
 
 /* Short laptop screens: keep Sign out in view */
 @media (max-height: 940px) { .privacy-note { display: none; } }
+
+/* HR assistant: interview rounds card */
+@media (max-width: 640px) {
+  .agent-round-edit { grid-template-columns: 1fr; }
+}

@@ -13,11 +13,7 @@ from app.schemas import InterviewSchedulePlanRequest
 from app.services import agent_tools
 from app.services.agent_intents import GREETING_REPLY, SCOPE_REPLY, classify_intent, refers_to_previous_candidates
 from app.services.llm import LLMConfigError, LLMNotConfigured, LLMProviderError, get_llm_client
-from app.services.semantic_matching import (
-    MatchingNotConfigured,
-    OpenAIEmbeddingClient,
-    PineconeVectorIndex,
-)
+from app.services.semantic_matching import MatchingNotConfigured, search_resumes
 
 logger = logging.getLogger(__name__)
 
@@ -274,8 +270,7 @@ def _semantic_search(db: Database, job_id: str, query: str, limit: int) -> dict:
     if job is None:
         return {"error": "Job not found."}
     try:
-        embedding = OpenAIEmbeddingClient().embed([query])[0]
-        matches = PineconeVectorIndex().query(embedding, job_id=job_id, top_k=limit * 3)
+        matches = search_resumes(db, job_id, query, limit * 3)
     except MatchingNotConfigured as exc:
         return {"error": str(exc)}
     except Exception as exc:
@@ -283,11 +278,13 @@ def _semantic_search(db: Database, job_id: str, query: str, limit: int) -> dict:
         return {"error": "Semantic search is temporarily unavailable."}
     results = []
     seen = set()
+    wanted = list({m["metadata"].get("application_id") for m in matches if m["metadata"].get("application_id")})
+    applications = {a["_id"]: a for a in db[APPLICATIONS].find({"_id": {"$in": wanted}, "job_id": job_id})}
     for match in matches:
         application_id = match["metadata"].get("application_id")
         if not application_id or application_id in seen:
             continue
-        application = db[APPLICATIONS].find_one({"_id": application_id, "job_id": job_id})
+        application = applications.get(application_id)
         summary = _application_summary(db, application) if application else None
         if summary is None:
             continue

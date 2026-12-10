@@ -462,15 +462,101 @@ def _screening_text(result: dict) -> str:
     return text
 
 
+_JOB_NOUN = r"(?:job|posting|role|position|opening|vacancy)"
+CREATE_JOB = re.compile(rf"\b(?:create|add|open|draft|post)\s+(?:a|an|another)\b.{{0,25}}\b{_JOB_NOUN}\b|\bnew\s+(?:\w+\s+)?{_JOB_NOUN}\b|"
+                        rf"\b(?:create|add|post)\s+{_JOB_NOUN}\b")
+PUBLISH_JOB = re.compile(r"\bpublish\s+(?:the\s+)?(?:job\s+(?:posting\s+)?(?:for\s+)?|posting\s+(?:for\s+)?)?(?P<job>.+?)"
+                         r"(?=\s+(?:with|at|and|using|so|now)\b|\s*\d+(?:\.\d+)?\s*%|[.!]?\s*$)", re.I)
+PERCENT = re.compile(r"(\d{2,3}(?:\.\d+)?)\s*%")
+THIS_JOB = re.compile(r"^(?:it|this|that|this one|that one|the job|this job|that job|the posting|the draft|this draft)$", re.I)
+
+
+def _drafted_job(turn: Turn) -> str | None:
+    """The job drafted most recently in this chat: "publish it" right after drafting means that one."""
+    from app.models import AGENT_ACTIONS
+    action = turn.db[AGENT_ACTIONS].find_one(
+        {"conversation_id": turn.conversation_id, "user_id": turn.user["_id"], "tool": "create_job_draft",
+         "status": {"$in": ["executed", "proposed"]}}, {"args.title": 1}, sort=[("created_at", -1)])
+    return ((action or {}).get("args") or {}).get("title")
+
+
+def _publish_reply(turn: Turn, head: str) -> str:
+    match = PUBLISH_JOB.search(head)
+    job = (match.group("job").strip(" .,!") if match else "")
+    if not job or THIS_JOB.match(job):
+        job = _drafted_job(turn) or ""
+    if not job:
+        return "Which job should I publish? Say \"publish <job title>\", for example \"publish DevOps Engineer with 60% matching\"."
+    percent = PERCENT.search(head)
+    args = {"job": job, **({"auto_screen_min_match": float(percent.group(1))} if percent else {})}
+    return proposal_reply(turn.propose("publish_job", args))
+
+
+SETUP_ROUNDS = re.compile(
+    r"\b(?:set\s*up|setup|configure|create|add|define|plan|design|make)\b.{0,60}\b(?:interview\s+)?rounds?\b|"
+    r"\b(?:set\s*up|setup|configure|plan|organi[sz]e|arrange)\s+(?:the\s+|an?\s+)?interviews?\b|"
+    r"\binterview\s+(?:process|pipeline|panel|rounds)\s+for\b", re.I)
+OUTCOMES = [("failed", re.compile(r"\b(?:failed|fails|did(?:n't| not) (?:pass|clear)|not (?:passed|cleared))\b")),
+            ("on_hold", re.compile(r"\bon hold\b")),
+            ("passed", re.compile(r"\b(?:passed|passes|cleared|clears)\b"))]
+INTERVIEW_WORD = re.compile(r"\b(?:interview|round|technical|tech|hr|coding|final|screen)\b")
+
+
+def _outcome(lower: str) -> str | None:
+    if not INTERVIEW_WORD.search(lower):
+        return None
+    return next((name for name, pattern in OUTCOMES if pattern.search(lower)), None)
+
+
+def _job_without_rounds(turn: Turn, message: str) -> dict | None:
+    from app.api.v1.interview_workflow import _resolve_job_candidates
+    job, _ = _resolve_job_candidates(turn.db, message, None)
+    return job if job is not None and not job.get("interview_rounds") and turn.can("set_interview_rounds") else None
+
+
+def _rounds_reply(turn: Turn, message: str, schedule: bool, job: dict | None = None) -> str:
+    from app.api.v1.interview_workflow import _resolve_job_candidates
+    from app.services.agent.interview_setup import parse_rounds
+    if job is None:
+        job, matches = _resolve_job_candidates(turn.db, message, None)
+        if job is None:
+            titles = ", ".join(j["title"] for j in matches[:5]) if matches else ""
+            return "Which job are the interviews for?" + (f" For example: {titles}." if titles else "")
+    rounds = parse_rounds(message, job["title"])
+    proposal = turn.propose("set_interview_rounds", {"job": job["_id"], "rounds": rounds, "schedule_after": schedule})
+    args = proposal["args"]
+    asked = [name for name in ("people", "time") if name in turn.consulted]
+    intro = (f"{job['title']} has no interview rounds yet, so let's set them up first. " if schedule and not job.get("interview_rounds")
+             else "")
+    if asked:
+        intro += ("I asked People who could interview" + (" and Leave and attendance who is away in the next two weeks" if "time" in asked else "")
+                  + ". ")
+    notes = " ".join(args.get("notes") or [])
+    after = " Accept saves them and prepares the schedule." if schedule else " Accept saves them."
+    return f"{intro}{proposal['summary']}{(' ' + notes) if notes else ''}\nReview the rounds on the card: Edit to change them.{after}"
+
+
 def _rules_recruitment(turn: Turn, message: str) -> str:
     head = split_reason(message)[0].strip()
     lower = head.lower()
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
+    if SETUP_ROUNDS.search(head) and not QUESTION_START.match(head):
+        return _rounds_reply(turn, message, schedule=bool(SCHEDULE_VERB.search(head)))
+    outcome = _outcome(lower)
+    if outcome and not SCHEDULE_VERB.search(head) and not QUESTION_START.match(head) and not application:
+        proposal = turn.propose("record_interview_outcome", {"candidate": head[:200], "outcome": outcome,
+                                                             **({"notes": split_reason(message)[1][:2000]} if split_reason(message)[1] else {})})
+        return proposal_reply(proposal)
     if SCHEDULE_VERB.search(head) and not QUESTION_START.match(head):
+        job = _job_without_rounds(turn, message)
+        if job is not None:  # nothing to schedule yet: set the rounds up first, and prepare the schedule on Accept
+            return _rounds_reply(turn, message, schedule=True, job=job)
         result = turn.read("prepare_interview_schedule", {"instruction": message.strip()[:1000]})
         return recruitment_agent._schedule_answer(result)
+    if re.search(r"\bpublish\b", lower) and not QUESTION_START.match(head) and not CREATE_JOB.search(lower):
+        return _publish_reply(turn, head)
     if application and re.search(r"\b(move|mark|set|change|advance|reject|put|promote)\b", lower):
         # "as" also starts a reason ("... as he declined"), so "mark X as offer" loses its stage from the head: read it back.
         after_as = re.search(r"\bas\s+(?:an?\s+|the\s+)?(\w+(?:[\s_-]\w+)?)", message, re.I)
@@ -514,15 +600,16 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
             "move_to_screening": bool(re.search(r"\b(move|advance|promote)\b", lower)),
         })
         return f"{proposal['summary']}\nPress Confirm to run it."
-    job_noun = r"(?:job|posting|role|position|opening|vacancy)"
-    if re.search(rf"\b(?:create|add|open|draft|post)\s+(?:a|an|another)\b.{{0,25}}\b{job_noun}\b|\bnew\s+(?:\w+\s+)?{job_noun}\b|"
-                 rf"\b(?:create|add|post)\s+{job_noun}\b", lower):
+    if CREATE_JOB.search(lower):
         title = _job_title(head)
         title = TITLE_END.split(title, maxsplit=1)[0].strip(" \"'") if title else None
         if not title or len(title) < 2:
             return ("What's the job title? For example \"Create a job for Data Analyst\". You can add details too, such as "
                     "\"with 2-4 years, skills: SQL, Power BI, in the Finance team\"; I'll draft the rest for you to review.")
-        proposal = turn.propose("create_job_draft", {"title": title, **_job_details(message, today_ist())})
+        publish = {"publish": True} if re.search(r"\bpublish", lower) else {}
+        percent = PERCENT.search(head)
+        screen = {"auto_screen_min_match": float(percent.group(1))} if percent and re.search(r"\b(match|screen)", lower) else {}
+        proposal = turn.propose("create_job_draft", {"title": title, **_job_details(message, today_ist()), **publish, **screen})
         return proposal["summary"]  # the supervisor replaces this with the first follow-up question
     if re.search(r"\b(outcomes?|feedback|results?|evaluations?|passed|failed|on hold|cleared)\b", lower):
         outcome = next((value for value, word in (("passed", r"passed|cleared"), ("failed", "failed"), ("on_hold", "on hold"))

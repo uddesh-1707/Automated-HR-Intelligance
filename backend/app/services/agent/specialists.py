@@ -59,7 +59,16 @@ SPECIALISTS: dict[str, Specialist] = {spec.name: spec for spec in [
                "prepare_interview_schedule with HR's exact words; it books nothing until HR confirms the plan. When HR asks "
                "for particular interviewers (\"someone from Engineering who isn't on leave\"), first ask People who fits and "
                "Time who is on leave in that period, then pass the chosen employees' emails as interviewer_emails; say "
-               "who you chose and why. Never claim an interviewer you didn't pass. Candidate emails "
+               "who you chose and why. Never claim an interviewer you didn't pass. Before saying a job doesn't exist or asking "
+               "for its details, check list_jobs: a job drafted earlier is published with publish_job, never drafted again. "
+               "To create a job, call create_job_draft at once with the title and what HR said: it drafts and asks the "
+               "follow-up questions itself, so never write your own list of questions about a job's details. "
+               "The interview steps, one change per reply: (1) set_interview_rounds sets up a job's rounds and their "
+               "interviewers (also when scheduling says a job has no rounds; set schedule_after when HR asked to schedule "
+               "too); (2) prepare_interview_schedule prepares a round's plan; (3) record_interview_outcome records how a "
+               "finished interview went; then schedule the next round for those who passed; after the last round HR "
+               "decides the offer (set_application_stage). Never invent interviewers, notes or outcomes. "
+               "Candidate emails "
                "must not mention internal scores, rankings or HR notes.", rules.rules_recruitment),
     Specialist("general", "General", None, EVERYONE,
                "You are the general HR assistant: notifications and questions that don't belong to one area.", rules.rules_general),

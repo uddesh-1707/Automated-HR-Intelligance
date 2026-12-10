@@ -30,7 +30,7 @@ from app.schemas import (
 from app.services.google_calendar import CalendarNotConfigured, CalendarUnavailable, GoogleCalendar
 from app.services.attendance import IST
 from app.services.leave import approved_leave_dates
-from app.services.semantic_resolver import semantic_scores
+from app.services.semantic_resolver import semantic_scores, thresholds as semantic_thresholds
 from app.services.interview_notifications import notify_interview, summarize as summarize_notifications
 from app.services.pipeline import set_pipeline_status
 from app.services.evaluation_links import revoke_tokens
@@ -167,9 +167,10 @@ def _semantic_job_candidates(jobs: list[dict], prompt: str) -> tuple[dict | None
     ranked = sorted(zip(scores, jobs), key=lambda item: item[0], reverse=True)
     if not ranked:
         return None
-    if ranked[0][0] >= SEMANTIC_JOB_MIN_SCORE and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= SEMANTIC_JOB_MARGIN):
+    minimum, margin = semantic_thresholds("job")
+    if ranked[0][0] >= minimum and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= margin):
         return ranked[0][1], [ranked[0][1]]
-    return None, [job for score, job in ranked[:3] if score >= SEMANTIC_JOB_MIN_SCORE - 0.1]
+    return None, [job for score, job in ranked[:3] if score >= minimum - 0.1]
 
 
 def _resolve_job_candidates(db: MongoDatabase, prompt: str, job_id: str | None) -> tuple[dict | None, list[dict]]:
@@ -227,10 +228,7 @@ def _resolve_job(db: MongoDatabase, prompt: str, job_id: str | None) -> dict | N
 _SPOKEN = "one|two|three|four|five|six|seven|eight|nine|ten"
 _COUNT_ADJECTIVES = "shortlisted|eligible|selected|qualified|passed|available|remaining"
 ORDINAL_WORDS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6}
-SEMANTIC_ROUND_MIN_SCORE = 0.40
-SEMANTIC_ROUND_MARGIN = 0.04
-SEMANTIC_JOB_MIN_SCORE = 0.45
-SEMANTIC_JOB_MARGIN = 0.06
+# Semantic cut-offs depend on the embedding model: semantic_resolver.THRESHOLDS.
 
 
 def _prompt_round_numbers(prompt: str) -> set[int]:
@@ -356,7 +354,7 @@ def _semantic_round(rounds: list[InterviewRoundConfig], prompt: str) -> Intervie
     for score, round_item in zip(scores, rounds):
         _tokens, numbers = _round_name_parts(round_item.name)
         scored.append((0.0 if numbers and prompt_numbers and not numbers <= prompt_numbers else score, round_item))
-    return _confident(scored, SEMANTIC_ROUND_MIN_SCORE, SEMANTIC_ROUND_MARGIN)
+    return _confident(scored, *semantic_thresholds("round"))
 
 
 REQUEST_COUNT_RE = re.compile(

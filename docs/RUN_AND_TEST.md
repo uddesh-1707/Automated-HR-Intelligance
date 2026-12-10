@@ -138,9 +138,19 @@ There are two assistants. Since Phase 1 the HR assistant is a supervisor with sp
 4. **Reads** answer straight away (your leave balance, today's attendance, your payslips, ...). No salary, bank or identity data goes to the LLM.
 5. **Writes** never run directly. The assistant stores a **proposal** and shows an action card. Only you can press **Confirm**. The server then re-checks your account and the arguments, runs the service function once, and writes an audit entry. Unconfirmed proposals expire after 30 minutes.
 6. **Interview scheduling** saves a plan and books nothing; the chat shows the plan with **Confirm plan and book** (the plan's own confirmation, as on the Interviews pages).
+   The whole interview flow works from the chat, one confirmed step at a time:
+   - `set up interview rounds for DevOps Engineer` (or `…: a 45 minute coding round with Ravi, then an HR round`): Recruitment asks **People** who works in the job's department (or who "Ravi" is) and **Time** who is on approved leave in the next two weeks, then shows an **Interview rounds** card (Accept / Edit / Reject). The label reads "Recruitment · asked People, Leave and attendance". Recruiters can't see leave, so for them only People is asked and the card says leave wasn't checked.
+   - `schedule interviews for DevOps Engineer next week` on a job with no rounds shows the same card; **Accept** saves the rounds and prepares the first round's plan, shown under the card with **Confirm plan and book**.
+   - `Ravi passed the technical round` (or failed / on hold, with "because …" as notes) after the interview time: a card that marks it completed and records the outcome. Then `schedule the next round for Workflow Engineer`.
 7. Each reply is traced in `agent_runs` (tool names, status, timings and the specialist; never the results).
 
 **Recruitment assistant** (✦ on the Recruitment pages, `POST /recruitment/assistant`): the older assistant, kept working. It answers questions about jobs and applications, and prepares interview plans and candidate emails that HR confirms before anything is booked or sent.
+
+**Resume matching with embeddings and Pinecone (optional).** Without keys, matching uses words, synonyms and the LLM check, and everything below still works.
+1. Choose who makes the vectors. **Pinecone only** (no OpenAI key): set `PINECONE_API_KEY` and `EMBEDDING_DIMENSIONS=1024`; Pinecone's hosted `llama-text-embed-v2` is used (`EMBEDDING_PROVIDER=auto`). **OpenAI:** set `EMBEDDING_API_KEY` (and `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` if not the defaults). Either is enough for match scores and semantic requirement checks.
+2. For the semantic search box and the assistant's resume search, set `PINECONE_API_KEY` and `PINECONE_INDEX_NAME` (a name for a **new plain index**: an index made in the Pinecone console with integrated embedding refuses the app's writes), then once: `cd backend && ./.venv/Scripts/python.exe -m scripts.setup_pinecone`. It creates the index if it's missing and prints `PINECONE_INDEX_HOST=…`; put that line in `.env` and restart the backend. The app never creates the index itself.
+3. Check that each text is embedded once: apply with a resume, then re-screen it from the candidate page. In MongoDB, `db.embedding_cache.countDocuments()` grows on the first application and stays the same on the re-screen.
+4. Shortlists run in the background: ask the HR assistant `shortlist candidates for <job>` and Confirm. The card says it's being prepared; the bell shows **Shortlist ready for <job>** (or why it failed). `GET /api/v1/recruitment/shortlist-runs/<id>` shows the run, and asking again while it runs returns the same run.
 
 ## 7. Phase log
 

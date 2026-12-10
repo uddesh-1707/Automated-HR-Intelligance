@@ -41,6 +41,9 @@ class Tool:
     # Write tools whose proposal the person may change before confirming (a job draft): (db, user, before, after) ->
     # the args to store. Only tools with this hook are editable; the guard and prepare do not run again on an edit.
     edit: Callable[[Database, dict, Any, Any], Any] | None = None
+    # Write tools that ask other specialists before the proposal is stored (interview rounds: People for interviewers,
+    # Time for leave): (turn, args) -> args. Runs after the guard, before ``prepare``; see agent/collaboration.py.
+    collaborate: Callable[[Any, Any], Any] | None = None
 
     @property
     def editable(self) -> bool:

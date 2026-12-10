@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,10 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str | None = Field(default=None, min_length=12, max_length=128)
     frontend_origin: str = "http://localhost:5173"
     embedding_api_key: str | None = None
+    # Who makes the vectors: "openai" (EMBEDDING_API_KEY, EMBEDDING_MODEL), "pinecone" (Pinecone's hosted model with
+    # PINECONE_API_KEY) or "auto": OpenAI when its key is set, otherwise Pinecone when its key is set.
+    embedding_provider: Literal["auto", "openai", "pinecone"] = "auto"
+    pinecone_embedding_model: str = "llama-text-embed-v2"
     # Provider-independent LLM settings (LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_BASE_URL, LLM_TEMPERATURE ...).
     llm_provider: str | None = None
     llm_model: str | None = None
@@ -41,13 +46,23 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=1536, ge=256, le=3072)
     embedding_model_version: str = "1"
+    # Background work (resume processing, shortlists) may wait this long for one embedding request; chat replies
+    # (which job or round a message means, resume search) wait at most embedding_chat_timeout_seconds, then fall back.
+    embedding_timeout_seconds: float = Field(default=20, ge=1, le=120)
+    embedding_chat_timeout_seconds: float = Field(default=2.5, ge=0.5, le=30)
+    embedding_max_retries: int = Field(default=1, ge=0, le=5)
+    embedding_cache_days: int = Field(default=180, ge=1, le=3650)  # vectors kept in MongoDB (embedding_cache)
     pinecone_api_key: str | None = None
+    # The index's host (Pinecone console, or `python -m scripts.setup_pinecone`). Without it the host is looked up
+    # once per process by name; with it there is no lookup at all.
+    pinecone_index_host: str | None = None
     pinecone_index_name: str = "peopleflow-resumes"
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
     matching_scoring_version: str = "hybrid-v1"
     public_application_url: str = "http://localhost:5173/apply"
     background_task_retries: int = Field(default=3, ge=0, le=10)
+    shortlist_workers: int = Field(default=2, ge=1, le=8)  # shortlist runs at once per API process
     smtp_host: str | None = None
     smtp_port: int = Field(default=587, ge=1, le=65535)
     smtp_username: str | None = None
@@ -89,6 +104,9 @@ class Settings(BaseSettings):
     shortlist_min_required_ratio: float = Field(default=0.5, ge=0, le=1)
     shortlist_default_limit: int = Field(default=10, ge=1, le=500)
     shortlist_semantic_threshold: float = Field(default=0.42, ge=0, le=1)
+    # Pinecone's llama-text-embed-v2 (requirement embedded as a query, resume as passages) has its own scale: measured
+    # 2026-12-10, unrelated resumes 0.08-0.17, matching ones 0.28-0.42. Its cut-off for "related" evidence.
+    shortlist_semantic_threshold_pinecone: float = Field(default=0.25, ge=0, le=1)
     shortlist_use_llm: bool = True
     skill_synonyms: dict[str, list[str]] = Field(default_factory=dict)
     google_calendar_service_account_file: Path | None = None

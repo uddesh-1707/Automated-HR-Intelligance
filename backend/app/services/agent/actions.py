@@ -207,7 +207,8 @@ def edit(db: Database, user: dict, action_id: str, changes: dict) -> dict:
 def _compact(result) -> dict | None:
     if not isinstance(result, dict):
         return None
-    keep = ("id", "status", "type", "start_date", "end_date", "days", "date", "checked_in", "checked_out")
+    keep = ("id", "status", "type", "start_date", "end_date", "days", "date", "checked_in", "checked_out",
+            "plan_id", "note", "job_title", "rounds", "outcome")
     return {key: result[key] for key in keep if key in result and (isinstance(result[key], (str, int, float, bool)) or result[key] is None)}
 
 

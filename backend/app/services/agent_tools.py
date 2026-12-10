@@ -132,21 +132,27 @@ def shortlist_candidates(db: Database, user: dict, args: dict, context_job_id: s
 
 
 def run_shortlist(db: Database, user: dict, job: dict, limit: int | None, apply: bool) -> dict:
-    """Rank the job's applications and save the shortlist; ``apply`` also moves eligible ones to screening."""
-    from app.api.v1.recruitment import run_shortlisting
+    """Start ranking the job's applications in the background (``apply`` also moves eligible ones to screening).
+
+    Ranking takes seconds per applicant, so it never runs inside a chat reply or a Confirm: the person is notified
+    when it is ready. When the run has already finished (it ran inline), its summary is returned too.
+    """
+    from app.services import shortlist_runs
 
     try:
-        result = run_shortlisting(db, job, user, limit, apply, reassess=True)
+        run = shortlist_runs.start(db, user, job, limit, apply)
     except HTTPException as exc:
         return {"error": str(exc.detail)}
-    top = [
-        {"rank": r["rank"], "application_id": r["application_id"], "candidate_name": r["candidate_name"], "status": r["status"],
-         "score": r["score"], "explanation": r["explanation"], "gaps": [g["requirement"] for g in r["evidence_gaps"]][:6]}
-        for r in result["results"][:25]
-    ]
-    return {"job_id": job["_id"], "job_title": job["title"], "limit": result["limit"], "counts": result["counts"],
-            "moved_to_screening": result["moved_to_screening"], "semantic_used": result["semantic_used"],
-            "llm_used": result["llm_used"], "results": top, "count": len(top)}
+    if run["status"] == "done":
+        summary = run["summary"] or {}
+        note = f"Shortlist ready: {summary.get('counts', {}).get('shortlisted', 0)} shortlisted."
+    elif run.get("already_running"):
+        note = f"A shortlist for {job['title']} is already being prepared; you'll get a notification when it's ready."
+    else:
+        note = (f"Ranking {run['applications']} application(s) for {job['title']} in the background. You'll get a "
+                f"notification when it's ready; then ask \"screening results for {job['title']}\".")
+    return {"id": run["id"], "status": run["status"], "job_id": job["_id"], "job_title": job["title"], "note": note,
+            "applications": run["applications"], **({"summary": run["summary"]} if run.get("summary") else {})}
 
 
 def set_application_stage(db: Database, user: dict, args: dict, message: str) -> dict:
