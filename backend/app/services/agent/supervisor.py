@@ -33,7 +33,7 @@ from app.core.config import settings
 from app.services.agent import job_interview, router, store
 from app.models import APPLICATIONS, CANDIDATES
 from app.services.agent.base import HR_ROLES
-from app.services.agent.rules import APPLICATION_ID, help_text, rejected_candidate_name, parse_dates, proposal_reply, split_reason  # noqa: F401 (parse_dates is part of this module's API)
+from app.services.agent.rules import APPLICATION_ID, decision_candidate_name, help_text, rejected_candidate_name, parse_dates, proposal_reply, split_reason  # noqa: F401 (parse_dates is part of this module's API)
 from app.services.agent.specialists import DOMAIN_SPECIALIST, SPECIALISTS, Specialist, specialist_for
 from app.services.agent.turn import Turn
 from app.services.attendance import today_ist
@@ -56,7 +56,8 @@ DOMAIN_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"interviews?|interviewers?|(?:interview|technical|tech|hr|coding|final|manager|design)\s+rounds?|shortlist\w*|hiring|recruit\w*|pipeline|(?:new|open|vacant) positions?|screening\s+(?:results?|recommendations?|ranking|scores?|list)|"
         r"(?:accept|apply|approve)\s+(?:all\s+)?(?:the\s+)?(?:screening\s+)?recommendations?|best match(?:es)?|"
         r"(?:re)?schedul\w*\b.{0,40}\b(?:interviews?|rounds?|tech(?:nical)?|candidates?)|"
-        r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?)\b|(?<!leave )(?<!my )\bapplications?\b|"
+        r"(?:rejection|invitation|interview|candidate|follow[- ]up) emails?|"
+        r"ready for (?:an? |the )?offer|offer decision|decision summary)\b|(?<!leave )(?<!my )\bapplications?\b|"
         # "publish" is about jobs unless the message names another area ("publish payslips", "the holiday list").
         r"\bpublish\w*\b(?!.*\b(?:polic\w*|pay ?slips?|payroll|salar\w*|holidays?|leaves?|attendance|documents?)\b)", re.I)),
     ("leave", re.compile(r"\b(approve|reject|leaves?|holidays?|time off|vacation|balance|cl|sl|el|casual|sick|earned|days? off|wfh|away|out of office|cancel)\b", re.I)),
@@ -104,6 +105,10 @@ def known_domain(message: str, user: dict, db: Database | None) -> str | None:
         return "recruitment" if db[APPLICATIONS].find_one({"_id": reference.group(0)}, {"_id": 1}) else None
     # "reject <candidate name>": "reject" alone would send it to leave. Only a name that is a candidate counts.
     name = rejected_candidate_name(head)
+    if name and db[CANDIDATES].find_one({"name": {"$regex": re.escape(name), "$options": "i"}}, {"_id": 1}):
+        return "recruitment"
+    # "where does <name> stand", "how did <name> do": a question about a person that is recruitment only if they apply.
+    name = decision_candidate_name(head)
     if name and db[CANDIDATES].find_one({"name": {"$regex": re.escape(name), "$options": "i"}}, {"_id": 1}):
         return "recruitment"
     return None

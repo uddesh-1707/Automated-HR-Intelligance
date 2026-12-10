@@ -5,7 +5,8 @@ Events and what they prepare (nothing here books, sends or rejects anything):
 - a round is **passed** and the job has a later round -> a scheduling plan for that round (HR confirms it to book);
 - the **last** round is passed -> HR is told the candidate is ready for an offer decision;
 - a round is **failed** -> HR is told, and decides whether to reject (rejecting stays a person's decision);
-- an application is **rejected** -> a rejection email draft (HR approves it before it is sent).
+- an application is **rejected** -> a rejection email draft (HR approves it before it is sent);
+- a hire fills every **opening** of a published job -> HR is asked to close the job (closing stays HR's click).
 
 An event only queues a task (``pipeline_tasks``, unique ``key``, so the same event never prepares twice); a worker
 thread does the work so the person's request isn't slowed by calendar lookups. Tasks a restart left queued are picked
@@ -92,6 +93,9 @@ def on_stage_changed(db: Database, application_id: str, previous: str | None, ne
     try:
         if new == "rejected" and previous != "rejected":
             enqueue(db, "rejection_email", f"rejected:{application_id}:{_now().isoformat()}",
+                    {"application_id": application_id, "user_id": user_id})
+        if new == "hired" and previous != "hired":
+            enqueue(db, "openings_check", f"hired:{application_id}:{_now().isoformat()}",
                     {"application_id": application_id, "user_id": user_id})
     except Exception:  # noqa: BLE001
         logger.exception("Pipeline trigger for a stage change failed")
@@ -260,7 +264,33 @@ def _rejection_email(db: Database, task: dict) -> dict:
     return {"status": "done", "email_log_id": draft["_id"]}
 
 
+def _hired_counts(db: Database, job_ids: list[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in db[APPLICATIONS].find({"job_id": {"$in": job_ids}, "stage": "hired"}, {"job_id": 1}):
+        counts[row["job_id"]] = counts.get(row["job_id"], 0) + 1
+    return counts
+
+
+def _openings_check(db: Database, task: dict) -> dict:
+    """After a hire: when every opening of a published job is filled, ask HR to close it (closing stays HR's click)."""
+    application, candidate, job = _context(db, task)
+    if application is None or job is None or job.get("status") != "published":
+        return {"status": "skipped", "reason": "The job isn't open."}
+    openings = job.get("openings") or 1
+    hired = _hired_counts(db, [job["_id"]]).get(job["_id"], 0)
+    if hired < openings:
+        return {"status": "skipped", "reason": f"{hired} of {openings} openings filled."}
+    still_open = db[APPLICATIONS].count_documents({"job_id": job["_id"], "stage": {"$nin": ["hired", "rejected"]}})
+    body = f"{hired} of {openings} opening{'s' if openings != 1 else ''} filled. Close the job to stop new applications."
+    if still_open:
+        body += f" {still_open} other application{'s are' if still_open != 1 else ' is'} still open: rejecting them prepares their emails."
+    notify(db, _recipients(db, task, job), "pipeline_job_filled", f"Every opening filled: {job.get('title')}", body, "/interviews")
+    _audit(db, "pipeline_job_filled", task, job_id=job["_id"], hired=hired, openings=openings)
+    return {"status": "done"}
+
+
 HANDLERS = {
+    "openings_check": _openings_check,
     "next_round_plan": _next_round_plan,
     "ready_for_offer": _ready_for_offer,
     "not_selected": _not_selected,
@@ -297,7 +327,14 @@ def waiting_for_hr(db: Database, limit: int = 50) -> dict:
         return {"application_id": application_id, "candidate_name": candidates.get(application.get("candidate_id")),
                 "job_title": jobs.get(application.get("job_id"))}
 
+    published = list(db[JOBS].find({"status": "published"}, {"title": 1, "openings": 1}))
+    hired = _hired_counts(db, [job["_id"] for job in published])
+    filled = [{"job_id": job["_id"], "job_title": job.get("title"), "openings": job.get("openings") or 1,
+               "hired": hired.get(job["_id"], 0),
+               "still_open": db[APPLICATIONS].count_documents({"job_id": job["_id"], "stage": {"$nin": ["hired", "rejected"]}})}
+              for job in published if hired.get(job["_id"], 0) >= (job.get("openings") or 1)]
     return {
+        "jobs_filled": filled,
         "plans": plans,
         "email_drafts": [{**person(d["application_id"]), "email_log_id": d["_id"], "email_type": d.get("email_type"),
                           "subject": d.get("subject"), "created_at": d.get("created_at")} for d in drafts],

@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     email_backend: str = Field(default="smtp", pattern="^(smtp|console)$")
     # Interview evaluation links and meeting provider
     evaluation_link_expiry_days: int = Field(default=14, ge=1, le=90)
+    # Hours after an interview ends before interviewers who haven't submitted feedback get one reminder.
+    feedback_reminder_hours: int = Field(default=24, ge=1, le=720)
     hr_invite_expiry_days: int = Field(default=7, ge=1, le=30)
     signup_verification_expiry_hours: int = Field(default=24, ge=1, le=168)
     password_reset_expiry_hours: int = Field(default=24, ge=1, le=168)

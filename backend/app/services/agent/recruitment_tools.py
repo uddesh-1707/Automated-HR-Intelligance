@@ -52,6 +52,11 @@ class ApplicationArgs(BaseModel):
     application_id: str = Field(min_length=1, max_length=64)
 
 
+class CandidateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    candidate: str = Field(min_length=1, max_length=120, description="The candidate's name as HR said it, or an application id.")
+
+
 class OutcomeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
@@ -94,6 +99,7 @@ class JobDraftArgs(BaseModel):
     responsibilities: list[str] = Field(default_factory=list, max_length=40)
     minimum_experience: float | None = Field(default=None, ge=0, le=80, description="Years.")
     deadline: datetime | None = Field(default=None, description="Application deadline (ISO date-time).")
+    openings: int | None = Field(default=None, ge=1, le=1000, description="How many people to hire, only when HR said.")
     timezone: str | None = Field(default=None, max_length=80, description="IANA time zone, e.g. Asia/Kolkata.")
     publish: bool = Field(default=False, description="Only when HR asked to publish it too (\"... and publish it\"): "
                                                     "confirming saves the job and publishes it.")
@@ -275,6 +281,32 @@ def search_applications(db: Database, user: dict, args: SearchApplicationsArgs) 
 
 def application_details(db: Database, user: dict, args: ApplicationArgs) -> dict:
     return _ok(recruitment_agent._application_details(db, args.application_id))
+
+
+APPLICATION_REF = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+
+
+def candidate_decision(db: Database, user: dict, args: CandidateArgs) -> dict:
+    """Where one candidate stands: screening, every round's outcome and rating, and the next step. Describes only."""
+    from app.services import hiring_decision
+
+    ref = APPLICATION_REF.search(args.candidate)
+    if ref:
+        application_id = ref.group(0)
+    else:
+        name = args.candidate.strip()
+        found = [row for row in _ok(recruitment_agent._search_applications(db, {"query": name, "limit": 10}, None)).get("results", [])
+                 if name.casefold() in str(row.get("candidate_name") or "").casefold()]
+        if not found:
+            raise HTTPException(status_code=404, detail=f"No candidate named {name} was found.")
+        if len(found) > 1:
+            return {"matches": [{"application_id": row["application_id"], "candidate_name": row["candidate_name"],
+                                 "job_title": row.get("job_title"), "stage": row.get("stage")} for row in found],
+                    "question": f"{name} matches several applications. Which one?"}
+        application_id = found[0]["application_id"]
+    summary = hiring_decision.summary(db, application_id)
+    summary.pop("candidate_email", None)
+    return summary
 
 
 def interview_outcomes(db: Database, user: dict, args: OutcomeArgs) -> dict:
@@ -600,6 +632,10 @@ RECRUITMENT_TOOLS = [
          HR, "read", SearchApplicationsArgs, search_applications),
     Tool("application_details", "recruitment", "One application: parsed resume, match evidence and missing criteria.",
          HR, "read", ApplicationArgs, application_details),
+    Tool("candidate_decision", "recruitment", "Where one candidate stands, by name or application id: every round's outcome "
+         "and rating, rounds passed, the screening match, and the next step (for example ready for an offer decision). "
+         "Use it for \"is <name> ready for an offer\", \"how did <name> do\", \"decision summary for <name>\".",
+         HR, "read", CandidateArgs, candidate_decision),
     Tool("interview_outcomes", "recruitment", "Recorded interview outcomes and feedback for a job, optionally one round.",
          HR, "read", OutcomeArgs, interview_outcomes),
     Tool("resume_evidence", "recruitment", "Search resumes for a job by meaning (needs embeddings and Pinecone).",

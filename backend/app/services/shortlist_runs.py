@@ -42,12 +42,14 @@ def shortlist_rows(db: Database, job_id: str) -> list[dict]:
     for application in applications:
         candidate = candidates.get(application["candidate_id"]) or {}
         assessment = application.get("assessment") or {}
+        # A candidate hired or rejected since the run is shown as such, not with the rank they had then.
+        closed = application.get("stage") in ("hired", "rejected")
         rows.append({
             "application_id": application["_id"],
             "candidate_name": candidate.get("name"),
             "candidate_email": candidate.get("email"),
-            "rank": application.get("shortlist_rank"),
-            "status": application.get("shortlist_status"),
+            "rank": None if closed else application.get("shortlist_rank"),
+            "status": application["stage"] if closed else application.get("shortlist_status"),
             "score": assessment.get("overall"),
             "explanation": assessment.get("explanation"),
             "required_skills": assessment.get("required_skills", []),

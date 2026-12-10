@@ -193,6 +193,11 @@ HR_COMMON = [
     ("tell me about application {app}", "recruitment", "application_details"),
     ("show the resume details for candidate {app}", "recruitment", "application_details"),
     # Recruitment: interview outcomes
+    # One candidate's decision summary (candidate_decision), added with the recruitment pipeline milestone 1.
+    ("is Pallavi ready for an offer?", "recruitment", "candidate_decision"),
+    ("decision summary for Pallavi Ranamale", "recruitment", "candidate_decision"),
+    ("how did Pallavi do in her interviews", "recruitment", "candidate_decision"),
+    ("where does Pallavi stand", "recruitment", "candidate_decision"),
     ("interview outcomes for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("who passed the technical interview for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("interview feedback for Workflow Engineer", "recruitment", "interview_outcomes"),

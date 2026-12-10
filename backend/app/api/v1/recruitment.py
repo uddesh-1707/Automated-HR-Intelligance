@@ -46,7 +46,7 @@ from app.schemas import (
     ShortlistRequest,
     SemanticSearchResult,
 )
-from app.services import email_drafts, pipeline_triggers, screening, shortlist_runs
+from app.services import email_drafts, hiring_decision, pipeline_triggers, screening, shortlist_runs
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
@@ -829,6 +829,12 @@ def list_job_applications(
     return [read_application(db, application) for application in applications]
 
 
+@router.get("/applications/{application_id}/decision-summary")
+def get_decision_summary(application_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    """Screening, every round's outcome and feedback, and where the candidate stands."""
+    return hiring_decision.summary(db, application_id)
+
+
 @router.get("/applications/{application_id}/match-details", response_model=ApplicationRead)
 def get_match_details(application_id: str, db: MongoDatabase, user: HRUser) -> ApplicationRead:
     return get_application(application_id, db, user)
@@ -1235,6 +1241,15 @@ def approve_and_send_email(draft_id: str, db: MongoDatabase, user: HRUser) -> di
     return {"id": draft_id, "approval_status": "approved", "delivery_status": "sent", "sent_at": sent_at}
 
 
+REVIEWABLE_FIELDS = ("phone", "skills", "experience_years", "education")  # also written by resume parsing
+
+
+def _same_value(a, b) -> bool:
+    """Empty values ("", None, []) count as the same, so saving an untouched form marks nothing as edited."""
+    empty = (None, "", [])
+    return (a in empty and b in empty) or a == b
+
+
 @router.patch("/applications/{application_id}", response_model=ApplicationRead)
 def update_application(
     application_id: str,
@@ -1251,8 +1266,14 @@ def update_application(
     candidate_data["phone"] = candidate_data["phone"].strip() if candidate_data["phone"] else None
     candidate_data["skills"] = [skill.strip() for skill in candidate_data["skills"] if skill.strip()]
     candidate_data["updated_at"] = datetime.now(timezone.utc)
+    before = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
+    # Fields HR changed are theirs from now on: re-parsing the resume (re-run matching) never overwrites them.
+    reviewed = [field for field in REVIEWABLE_FIELDS if not _same_value(candidate_data.get(field), before.get(field))]
+    update: dict = {"$set": candidate_data}
+    if reviewed:
+        update["$addToSet"] = {"hr_reviewed_fields": {"$each": reviewed}}
     try:
-        db[CANDIDATES].update_one({"_id": application["candidate_id"]}, {"$set": candidate_data})
+        db[CANDIDATES].update_one({"_id": application["candidate_id"]}, update)
     except DuplicateKeyError:
         raise HTTPException(status_code=409, detail="A candidate with this email already exists.")
     previous_stage = application["stage"]

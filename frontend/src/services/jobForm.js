@@ -17,6 +17,7 @@ export function formFromJob(job) {
     required_skills: (job.required_skills || []).join(", "),
     preferred_skills: (job.preferred_skills || []).join(", "),
     minimum_experience: job.minimum_experience ?? "",
+    openings: job.openings ?? 1,
     deadline: localDateTime(job.deadline)
   };
 }
@@ -31,6 +32,7 @@ export function jobBody(title, details) {
     required_skills: list(details.required_skills, ","),
     preferred_skills: list(details.preferred_skills, ","),
     minimum_experience: details.minimum_experience === "" ? null : Number(details.minimum_experience),
+    openings: Math.max(1, Math.round(Number(details.openings ?? 1) || 1)),
     deadline: details.deadline ? new Date(details.deadline).toISOString() : null
   };
 }

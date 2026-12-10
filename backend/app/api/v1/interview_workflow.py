@@ -1304,6 +1304,8 @@ def confirm_scheduling_plan(
             meeting_reset = {"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None}
             if previous_interview:
                 interview.update(meeting_reset)
+                # A new schedule version makes the emails about it new messages, even at a time used before.
+                interview["schedule_version"] = (previous_interview.get("schedule_version") or 0) + 1
             if existing:
                 updated = db[INTERVIEWS].update_one(
                     {"_id": existing["_id"], "status": existing.get("status")},

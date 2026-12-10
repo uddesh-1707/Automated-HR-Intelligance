@@ -176,3 +176,137 @@ def test_only_hr_sees_what_is_waiting(client, admin_headers, hiring):
     employee = signup_employee(client, "meera@example.com", "employee-password-123").json()["access_token"]
     response = client.get("/api/v1/recruitment/pipeline/waiting", headers={"Authorization": f"Bearer {employee}"})
     assert response.status_code == 403
+
+
+# --- Decision summary (one view for deciding about a candidate) -----------------------------------
+
+def _summary(client, headers, application_id):
+    response = client.get(f"/api/v1/recruitment/applications/{application_id}/decision-summary", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_decision_summary_before_any_interview(client, admin_headers, hiring):
+    summary = _summary(client, admin_headers, hiring["asha"])
+    assert summary["candidate_name"] == "Asha Patil" and summary["job_title"] == "Workflow Engineer"
+    assert [(r["name"], r["status"]) for r in summary["rounds"]] == [("Technical Interview 1", "not_scheduled"), ("Technical Interview 2", "not_scheduled")]
+    assert summary["verdict"] == "not_started" and summary["rounds_passed"] == 0 and summary["rounds_total"] == 2
+
+
+def test_decision_summary_brings_every_round_together(client, admin_headers, hiring, db):
+    record_round_one(client, admin_headers, hiring["asha"])
+    assert _summary(client, admin_headers, hiring["asha"])["verdict"] == "in_progress"
+    _record_round_two(client, admin_headers, hiring["asha"])
+    db[INTERVIEWS].update_one({"application_id": hiring["asha"], "round_id": "technical-2"}, {"$set": {
+        "evaluation_rating": 4, "evaluation_notes": "Clear system design answers.", "evaluation_source": "interviewer_link",
+        "evaluation_history": [{"interviewer_email": "interviewer@example.com", "outcome": "passed", "rating": 4,
+                                "feedback": "Clear system design answers."}]}})
+    summary = _summary(client, admin_headers, hiring["asha"])
+    assert summary["verdict"] == "ready_for_offer" and summary["next_step"].startswith("Every round is passed")
+    assert summary["rounds_passed"] == 2 and summary["average_rating"] == 4
+    second = summary["rounds"][1]
+    assert second["outcome"] == "passed" and second["feedback"] == "Clear system design answers."
+    assert second["evaluation_source"] == "interviewer" and second["evaluations"][0]["rating"] == 4
+    assert db[APPLICATIONS].find_one({"_id": hiring["asha"]})["stage"] != "offer"  # describing never moves the stage
+
+
+def test_decision_summary_says_not_selected_and_needs_a_sign_in(client, admin_headers, hiring):
+    record_round_one(client, admin_headers, hiring["ravi"], "failed")
+    assert _summary(client, admin_headers, hiring["ravi"])["verdict"] == "not_selected"
+    assert client.get("/api/v1/recruitment/applications/missing/decision-summary", headers=admin_headers).status_code == 404
+    assert client.get(f"/api/v1/recruitment/applications/{hiring['ravi']}/decision-summary").status_code == 401
+
+
+# --- Openings -----------------------------------------------------------------------------------
+
+def _hire(client, headers, application_id, name, email):
+    response = client.patch(f"/api/v1/recruitment/applications/{application_id}", headers=headers,
+                            json={"name": name, "email": email, "stage": "hired"})
+    assert response.status_code == 200, response.text
+
+
+def test_filling_every_opening_asks_hr_to_close_the_job(client, admin_headers, hiring, db):
+    client.patch(f"/api/v1/recruitment/jobs/{hiring['job_id']}", headers=admin_headers, json={"openings": 2})
+    _hire(client, admin_headers, hiring["asha"], "Asha Patil", "asha@example.com")
+    assert _notifications(db, "pipeline_job_filled") == []  # 1 of 2
+    assert client.get("/api/v1/recruitment/pipeline/waiting", headers=admin_headers).json()["jobs_filled"] == []
+
+    _hire(client, admin_headers, hiring["ravi"], "Ravi Kumar", "ravi@example.com")
+    note = _notifications(db, "pipeline_job_filled")
+    assert len(note) == 1 and "2 of 2 openings filled" in note[0]["body"]
+    filled = client.get("/api/v1/recruitment/pipeline/waiting", headers=admin_headers).json()["jobs_filled"]
+    assert filled == [{"job_id": hiring["job_id"], "job_title": "Workflow Engineer", "openings": 2, "hired": 2, "still_open": 0}]
+    assert db["jobs"].find_one({"_id": hiring["job_id"]})["status"] == "published"  # closing stays HR's click
+
+    assert client.post(f"/api/v1/recruitment/jobs/{hiring['job_id']}/close", headers=admin_headers).status_code == 200
+    assert client.get("/api/v1/recruitment/pipeline/waiting", headers=admin_headers).json()["jobs_filled"] == []
+
+
+def test_one_opening_is_the_default_and_open_applications_are_mentioned(client, admin_headers, hiring, db):
+    _hire(client, admin_headers, hiring["asha"], "Asha Patil", "asha@example.com")
+    note = _notifications(db, "pipeline_job_filled")
+    assert len(note) == 1 and "1 other application is still open" in note[0]["body"]
+
+
+# --- Known issues fixed with milestone 1 ----------------------------------------------------------
+
+def _review(client, headers, application_id, **fields):
+    current = client.get(f"/api/v1/recruitment/applications/{application_id}", headers=headers).json()
+    body = {"name": current["candidate"]["name"], "email": current["candidate"]["email"], "phone": current["candidate"]["phone"],
+            "skills": current["candidate"]["skills"], "experience_years": current["candidate"]["experience_years"],
+            "education": current["candidate"]["education"] or "", "stage": current["stage"], "hr_notes": ""}
+    body.update(fields)
+    response = client.patch(f"/api/v1/recruitment/applications/{application_id}", headers=headers, json=body)
+    assert response.status_code == 200, response.text
+
+
+def test_rematching_keeps_the_details_hr_corrected(client, admin_headers, hiring, db):
+    from app.services.application_processing import _process_application
+
+    _review(client, admin_headers, hiring["asha"])  # saving untouched marks nothing as HR's
+    assert not db["candidates"].find_one({"email": "asha@example.com"}).get("hr_reviewed_fields")
+    _review(client, admin_headers, hiring["asha"], skills=["Python", "Kubernetes"], experience_years=6)
+    _process_application(db, hiring["asha"])  # re-parses the resume, which only says "Python"
+    candidate = db["candidates"].find_one({"email": "asha@example.com"})
+    assert candidate["skills"] == ["Python", "Kubernetes"] and candidate["experience_years"] == 6
+    assert set(candidate["hr_reviewed_fields"]) == {"skills", "experience_years"}
+
+
+def test_shortlist_rows_show_hired_and_rejected_candidates_as_closed(client, admin_headers, hiring, db):
+    from app.services.shortlist_runs import shortlist_rows
+
+    db[APPLICATIONS].update_many({"job_id": hiring["job_id"]}, {"$set": {"shortlist_status": "shortlisted"}})
+    db[APPLICATIONS].update_one({"_id": hiring["asha"]}, {"$set": {"shortlist_rank": 1, "stage": "rejected"}})
+    db[APPLICATIONS].update_one({"_id": hiring["ravi"]}, {"$set": {"shortlist_rank": 2}})
+    rows = shortlist_rows(db, hiring["job_id"])
+    assert [(row["candidate_name"], row["status"], row["rank"]) for row in rows] == [
+        ("Ravi Kumar", "shortlisted", 2), ("Asha Patil", "rejected", None)]
+
+
+def _ask(client, headers, message):
+    response = client.post("/api/v1/agent/chat", headers=headers, json={"message": message})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_the_assistant_answers_whether_a_candidate_is_ready_for_an_offer(client, admin_headers, hiring):
+    record_round_one(client, admin_headers, hiring["asha"])
+    _record_round_two(client, admin_headers, hiring["asha"])
+    reply = _ask(client, admin_headers, "is Asha ready for an offer?")
+    assert reply["specialist"] == "recruitment" and reply["tool_calls"][0]["name"] == "candidate_decision"
+    assert reply["actions"] == []  # a question never proposes a change
+    assert "Asha Patil (Workflow Engineer) passed every round and is ready for an offer decision: 2 of 2 rounds passed" in reply["reply"]
+
+    waiting = _ask(client, admin_headers, "where does Ravi stand")
+    assert "Ravi Kumar (Workflow Engineer) hasn't been interviewed yet" in waiting["reply"]
+
+
+def test_employees_cannot_ask_about_candidates(client, admin_headers, hiring):
+    from helpers import signup_employee
+
+    client.post("/api/v1/employees", headers=admin_headers,
+                json={"full_name": "Meera Iyer", "email": "meera@example.com", "date_of_joining": "2025-06-01"})
+    token = signup_employee(client, "meera@example.com", "employee-password-123").json()["access_token"]
+    reply = _ask(client, {"Authorization": f"Bearer {token}"}, "where does Asha stand")
+    assert reply["specialist"] != "recruitment" and all(c["name"] != "candidate_decision" for c in reply["tool_calls"])
+    assert "Workflow Engineer" not in reply["reply"]

@@ -39,11 +39,11 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 
 | Stage | System does automatically | Person approves | State |
 |---|---|---|---|
-| 1. Job opening | Drafts the job, asks for what is missing, closes the job when every opening is filled | Accepts the draft, publishes | Built; **number of openings and closing when filled: to do** |
+| 1. Job opening | Drafts the job, asks for what is missing, closes the job when every opening is filled | Accepts the draft, publishes | Built, with openings and "every opening filled" (closing is HR's click) |
 | 2. Applications | Parses, redacts, scores, sends "application received" (every intake path), flags repeat applicants | — | Built; **repeat applicants, consent and retention (DPDP), OCR: to do** |
-| 3. Screening | Match %, recommendation, insights, moves strong matches to Screening (never rejects), ranks shortlists | Accepts recommendations | Built; stale shortlist rows and re-matching overwriting HR's edits: to fix |
-| 4. Communication | Drafts emails; **a rejection prepares its email (trigger, done)** | Approves each email | Built; **cancellation email, candidate status page: to do** |
-| 5. Interviews | Finds interviewers, avoids their leave, plans slots, Zoom links; **a pass prepares the next round's plan (trigger, done)**; feedback reminders; decision summary | Confirms plans; records pass / fail | Built; **feedback reminders, decision summary, A→B→A reschedule email: to do** |
+| 3. Screening | Match %, recommendation, insights, moves strong matches to Screening (never rejects), ranks shortlists | Accepts recommendations | Built; stale shortlist rows and HR's edits being overwritten fixed (2026-12-10) |
+| 4. Communication | Drafts emails; **a rejection prepares its email (trigger, done)** | Approves each email | Built, with cancellation emails; **candidate status page: Milestone 4** |
+| 5. Interviews | Finds interviewers, avoids their leave, plans slots, Zoom links; **a pass prepares the next round's plan (trigger, done)**; feedback reminders; decision summary | Confirms plans; records pass / fail | Built, with feedback reminders, the decision summary and the A→B→A fix |
 | 6. Offer | Fills the offer from job and candidate, salary breakdown, PDF, expiry; **last round passed → "ready for an offer" (trigger, done); offer draft from Milestone 2** | Admin approves; HR sends; candidate accepts or declines | **Not started** (Milestone 2) |
 | 7. Hire | Creates the employee from the candidate, links records, marks the opening filled, sends the account invitation | Confirms the hire | **Not started** (Milestone 3) |
 | 8. Onboarding | Checklist per department, owners and due dates, reminders, progress | Task owners mark done; HR verifies documents | **Not started** (Milestone 3) |
@@ -52,7 +52,7 @@ Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital
 **Triggers** (`services/pipeline_triggers.py`): round passed → next round's plan (HR confirms); last round passed → "ready for an offer" (→ offer draft in Milestone 2); round failed → HR is asked (rejecting stays HR's decision); rejected → rejection email draft (HR approves); offer accepted → hire and onboarding checklist (Milestone 3); every opening filled → close the job and draft rejections for the rest (Milestone 3). HR sees everything prepared in **Waiting for you** on the Interviews page and in notifications.
 
 **Milestones:**
-1. **Fill the gaps in stages 1–5 and add triggers** (M). Done 2026-12-10: the trigger service, the four triggers above, "Waiting for you", rejection drafts; "application received" already existed. To do: number of openings, cancellation email, feedback reminders, decision summary, the A→B→A reschedule email, stale shortlist rows, re-matching overwriting HR's edits.
+1. ~~**Fill the gaps in stages 1–5 and add triggers**~~ (M). **Done 2026-12-10:** the trigger service and its triggers, "Waiting for you", rejection drafts, openings and "every opening filled", cancellation emails, feedback reminders, the decision summary (page, API and assistant), the A→B→A reschedule email, stale shortlist rows, HR's corrections surviving re-matching; "application received" already existed. Left for later in stage 2: repeat applicants, consent and retention (DPDP), OCR.
 2. **Offers** (M): offer from the application, salary preview from `payroll_rules.py`, admin approval, PDF, candidate accept/decline link, expiry, revisions, withdrawal; assistant tools.
 3. **Hire → employee + onboarding** (L): employee record from the candidate without retyping, checklist templates, Onboarding specialist, new joiner's own list.
 4. **Candidate status page + funnel analytics** (S–M).

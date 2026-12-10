@@ -540,12 +540,51 @@ def _rounds_reply(turn: Turn, message: str, schedule: bool, job: dict | None = N
     return f"{intro}{proposal['summary']}{(' ' + notes) if notes else ''}\nReview the rounds on the card: Edit to change them.{after}"
 
 
+DECISION = re.compile(r"\bready for (?:an? |the )?offer\b|\boffer decision\b|\bdecision summary\b|"
+                      r"\bhow did\b.+\bdo\b|\bwhere does\b.+\bstand\b", re.I)
+DECISION_NAME = re.compile(r"(?:\bsummary (?:for|of)|\bhow did|\bwhere does|^\s*(?:is|was|has))\s+"
+                           r"(?P<name>[A-Za-z][\w.'-]*(?:\s+(?!ready\b|do\b|stand\b|in\b|for\b|now\b)[A-Za-z][\w.'-]*){0,3})", re.I)
+VERDICT_TEXT = {"ready_for_offer": "passed every round and is ready for an offer decision", "not_selected": "was not selected in a round",
+                "on_hold": "is on hold after a round", "awaiting_feedback": "is waiting for interview feedback",
+                "scheduled": "has the next interview booked", "in_progress": "is between rounds",
+                "not_started": "hasn't been interviewed yet", "no_rounds": "is applying to a job with no interview rounds yet",
+                "offer": "is at the offer stage", "hired": "is hired", "rejected": "was rejected"}
+
+
+def decision_candidate_name(head: str) -> str | None:
+    """The person a decision question is about ("is Asha ready for an offer", "where does Asha stand")."""
+    if not DECISION.search(head):
+        return None
+    match = DECISION_NAME.search(head)
+    return match.group("name").strip() if match else None
+
+
+def _decision_reply(turn: Turn, head: str) -> str:
+    ref = APPLICATION_ID.search(head)
+    name = ref.group(0) if ref else decision_candidate_name(head)
+    if not name:
+        return "Which candidate? For example \"is Asha Patil ready for an offer?\""
+    result = turn.read("candidate_decision", {"candidate": name})
+    if result.get("matches"):
+        return f"{result['question']}\n{_applications_text(result['matches'])}"
+    lines = []
+    for row in result["rounds"]:
+        rated = f" (rating {row['rating']}/5)" if row.get("rating") is not None else ""
+        lines.append(f"- {row['name']}: {(row['outcome'] or row['status']).replace('_', ' ')}{rated}")
+    rounds = "\n".join(lines)
+    rating = f", average rating {result['average_rating']}/5" if result.get("average_rating") is not None else ""
+    return (f"{result['candidate_name']} ({result['job_title']}) {VERDICT_TEXT.get(result['verdict'], result['verdict'])}: "
+            f"{result['rounds_passed']} of {result['rounds_total']} rounds passed{rating}.\n{rounds}\nNext: {result['next_step']}").strip()
+
+
 def _rules_recruitment(turn: Turn, message: str) -> str:
     head = split_reason(message)[0].strip()
     lower = head.lower()
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
+    if DECISION.search(head):
+        return _decision_reply(turn, head)
     scheduling = bool(SCHEDULING.search(head))
     if SETUP_ROUNDS.search(head) and not QUESTION_START.match(head) and not scheduling:
         return _rounds_reply(turn, message, schedule=False)

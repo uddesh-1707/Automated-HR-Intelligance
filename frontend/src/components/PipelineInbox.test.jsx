@@ -56,6 +56,24 @@ describe("Waiting for you", () => {
     expect(screen.getByText(/Schedule proposal/)).toBeTruthy();
   });
 
+  it("offers to close a job whose openings are filled, after HR confirms", async () => {
+    const filled = { job_id: "job-1", job_title: "Workflow Engineer", openings: 2, hired: 2, still_open: 1 };
+    let closed = false;
+    mocks.apiRequest.mockImplementation((path, options) => {
+      if (path === "/recruitment/pipeline/waiting") return Promise.resolve({ plans: [], email_drafts: [], ready_for_offer: [], not_selected: [], jobs_filled: closed ? [] : [filled] });
+      if (path === "/recruitment/jobs/job-1/close" && options?.method === "POST") { closed = true; return Promise.resolve({}); }
+      return Promise.reject(new Error(`Unexpected ${path}`));
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<MemoryRouter><PipelineInbox /></MemoryRouter>);
+    expect(await screen.findByText(/2 of 2 hired · 1 application still open/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close job" }));
+    expect(closed).toBe(false);  // HR said no
+    fireEvent.click(screen.getByRole("button", { name: "Close job" }));
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("Workflow Engineer is closed."));
+    confirmSpy.mockRestore();
+  });
+
   it("shows nothing when nothing is waiting", async () => {
     mocks.apiRequest.mockResolvedValue({ plans: [], email_drafts: [], ready_for_offer: [], not_selected: [] });
     const { container } = render(<MemoryRouter><PipelineInbox /></MemoryRouter>);

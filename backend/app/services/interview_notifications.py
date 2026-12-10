@@ -150,7 +150,11 @@ def interviewer_message(candidate: dict, job: dict, interview: dict, token: str)
 def _key(interview: dict, recipient: str, kind: str) -> str:
     start = interview["starts_at"]
     start = start.astimezone(timezone.utc).isoformat() if start.tzinfo else start.isoformat()
-    return hashlib.sha256(f"interview-email:{interview['_id']}:{start}:{recipient.casefold()}:{kind}".encode()).hexdigest()
+    # Each reschedule raises schedule_version, so moving A -> B -> A emails again about A (the time alone would
+    # match the first message, already sent). Interviews never rescheduled keep their original keys.
+    version = interview.get("schedule_version") or 0
+    suffix = f":v{version}" if version else ""
+    return hashlib.sha256(f"interview-email:{interview['_id']}:{start}:{recipient.casefold()}:{kind}{suffix}".encode()).hexdigest()
 
 
 def _attachments(log: dict) -> list[tuple[str, bytes, str]]:
@@ -274,6 +278,121 @@ def notify_interview(
         "user_id": user_id, "created_at": datetime.now(timezone.utc),
     })
     return results
+
+
+def cancellation_message(candidate: dict, job: dict, interview: dict, role: str) -> tuple[str, str]:
+    round_name = interview.get("round_name") or "Interview"
+    day, clock = _local_times(interview)
+    if role == "candidate":
+        lines = [f"Hello {candidate['name']},", "",
+                 f"Your {round_name} for the {job['title']} position on {day} at {clock} has been cancelled.",
+                 "The meeting link for it no longer works. The hiring team will contact you about next steps.",
+                 "", contact_line(), "", f"Regards,\n{job.get('department') or 'The hiring team'}"]
+    else:
+        lines = ["Hello,", "",
+                 f"{round_name} with {candidate['name']} for the {job['title']} role on {day} at {clock} has been cancelled.",
+                 "The meeting and the evaluation link for it no longer work.", "", "Regards,\nHRMS Automated Intelligence"]
+    return f"Cancelled: {round_name} \u2014 {job['title']}", "\n".join(lines)
+
+
+TOLD_ABOUT = {"shortlist_notification": "candidate", "interviewer_notification": "interviewer"}
+
+
+def notify_cancellation(db: Database, *, interview: dict, candidate: dict, job: dict, user_id: str | None) -> list[dict]:
+    """Tell everyone who was emailed about this interview that it is cancelled. Safe to call repeatedly.
+
+    Only people whose invitation was sent (or may have been: ``unknown``) hear about the cancellation, so nobody gets a
+    cancellation for an interview they never heard of.
+    """
+    told: dict[str, str] = {}
+    for log in db[EMAIL_LOGS].find({"communication_context_id": interview["_id"], "email_type": {"$in": list(TOLD_ABOUT)},
+                                    "delivery_status": {"$in": ["sent", "unknown"]}}, {"recipient": 1, "email_type": 1}):
+        told.setdefault(log["recipient"].casefold(), TOLD_ABOUT[log["email_type"]])
+    results = [
+        _record_and_send(db, interview=interview, candidate=candidate, job=job, recipient=recipient, role=role,
+                         kind="interview_cancelled", user_id=user_id,
+                         build=lambda role=role: cancellation_message(candidate, job, interview, role))
+        for recipient, role in told.items()
+    ]
+    if results:
+        db[AUDIT_LOGS].insert_one({
+            "event": "interview_cancellation_notified", "application_id": interview["application_id"],
+            "interview_id": interview["_id"], "sent": sum(1 for item in results if item["status"] == "sent"),
+            "not_sent": sum(1 for item in results if item["status"] != "sent"), "user_id": user_id,
+            "created_at": datetime.now(timezone.utc),
+        })
+    return results
+
+
+def reminder_message(candidate: dict, job: dict, interview: dict, token: str) -> tuple[str, str]:
+    round_name = interview.get("round_name") or "Interview"
+    day, clock = _local_times(interview)
+    lines = [
+        "Hello,", "",
+        f"Your feedback for {round_name} with {candidate['name']} ({job['title']}, {day} at {clock}) hasn't been recorded yet.",
+        "The candidate can't move to the next step until it is.", "",
+        "Record your evaluation",
+        f"  {evaluation_url(token)}",
+        "  This personal link works only for this candidate and round. Choose Passed, Failed or On Hold. Do not forward it.",
+        "", "Regards,\nHRMS Automated Intelligence",
+    ]
+    return f"Feedback needed: {candidate['name']} \u2014 {round_name}", "\n".join(lines)
+
+
+REMINDER_LOOKBACK = timedelta(days=14)  # older interviews are never reminded about (e.g. data from before this job)
+
+
+def send_feedback_reminders(db: Database, now: datetime | None = None, limit: int = 50) -> int:
+    """Scheduler job: one reminder per interview to interviewers whose feedback is missing, and a note to HR.
+
+    An interview qualifies once it ended ``feedback_reminder_hours`` ago without an outcome. It is claimed first
+    (``feedback_reminded_at``) so a reminder is never sent twice, even by two processes.
+    """
+    from app.models import CANDIDATES, JOBS
+    from app.services.notifications import hr_user_ids, notify
+
+    now = now or datetime.now(timezone.utc)
+    wait = timedelta(hours=settings.feedback_reminder_hours)
+    query = {
+        "round_id": {"$nin": [None, ""]}, "status": {"$in": ["scheduled", "completed"]},
+        "outcome": {"$in": ["pending_evaluation", None]}, "feedback_reminded_at": {"$exists": False},
+        "starts_at": {"$lt": now - wait, "$gt": now - REMINDER_LOOKBACK},
+    }
+    reminded = 0
+    for interview in db[INTERVIEWS].find(query).sort("starts_at", 1).limit(limit):
+        ended = _aware(interview["starts_at"]) + timedelta(minutes=interview.get("duration_minutes", 60))
+        if ended > now - wait or not interview.get("interviewer_emails"):
+            continue
+        claimed = db[INTERVIEWS].find_one_and_update(
+            {"_id": interview["_id"], "feedback_reminded_at": {"$exists": False}},
+            {"$set": {"feedback_reminded_at": now}}, return_document=ReturnDocument.AFTER)
+        if claimed is None:
+            continue
+        application = db[APPLICATIONS].find_one({"_id": claimed["application_id"]}) or {}
+        candidate = db[CANDIDATES].find_one({"_id": application.get("candidate_id")})
+        job = db[JOBS].find_one({"_id": application.get("job_id")})
+        if candidate is None or job is None:
+            continue
+        results = [
+            _record_and_send(db, interview=claimed, candidate=candidate, job=job, recipient=email, role="interviewer",
+                             kind="evaluation_reminder", user_id=None,
+                             build=lambda email=email: reminder_message(candidate, job, claimed, issue_token(db, claimed, email)))
+            for email in dict.fromkeys(claimed["interviewer_emails"])
+        ]
+        round_name = claimed.get("round_name") or "the interview"
+        notify(db, [job["created_by"]] if job.get("created_by") else hr_user_ids(db), "evaluation_overdue",
+               f"Feedback missing: {candidate['name']} \u2014 {round_name}",
+               f"No evaluation was recorded for {round_name} ({job['title']}). The interviewer was reminded; "
+               "you can also record the outcome on the Interviews page.", "/interviews")
+        db[AUDIT_LOGS].insert_one({
+            "event": "evaluation_reminder_sent", "application_id": claimed["application_id"], "interview_id": claimed["_id"],
+            "sent": sum(1 for item in results if item["status"] == "sent"), "created_at": now})
+        reminded += 1
+    return reminded
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def summarize(results: list[dict]) -> str:

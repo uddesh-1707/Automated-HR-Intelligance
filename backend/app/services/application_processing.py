@@ -165,10 +165,11 @@ def _process_application(db: Database, application_id: str) -> None:
         if candidate is None:
             raise ValueError("Candidate record is missing.")
         provided = application.get("applicant_provided") or {}
+        reviewed = set(candidate.get("hr_reviewed_fields") or [])  # HR's own edits are never overwritten by parsing
         db[CANDIDATES].update_one(
             {"_id": candidate["_id"]},
             {
-                "$set": {
+                "$set": {key: value for key, value in {
                     "phone": candidate.get("phone") or parsed["phone"],
                     "skills": parsed["skills"],
                     # Values the applicant entered on the form win over what the parser guessed.
@@ -181,7 +182,7 @@ def _process_application(db: Database, application_id: str) -> None:
                     "projects": parsed["projects"],
                     "certifications": parsed["certifications"],
                     "updated_at": datetime.now(timezone.utc),
-                }
+                }.items() if key not in reviewed}
             },
         )
         db[APPLICATIONS].update_one(

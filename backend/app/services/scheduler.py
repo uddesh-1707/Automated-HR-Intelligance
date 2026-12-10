@@ -208,6 +208,7 @@ JOBS = (
     Job("leave_escalations", timedelta(minutes=30), lambda db: _escalate_leave(db)),
     Job("shortlist_runs_recovery", timedelta(minutes=5), lambda db: _recover_shortlist_runs(db)),
     Job("pipeline_tasks", timedelta(minutes=1), lambda db: _run_pipeline_tasks(db)),
+    Job("feedback_reminders", timedelta(minutes=30), lambda db: _feedback_reminders(db)),
 )
 
 
@@ -215,6 +216,12 @@ def _recover_shortlist_runs(db: Database) -> dict[str, int]:
     from app.services.shortlist_runs import recover
 
     return recover(db)
+
+
+def _feedback_reminders(db: Database) -> int:
+    from app.services.interview_notifications import send_feedback_reminders
+
+    return send_feedback_reminders(db)
 
 
 def _run_pipeline_tasks(db: Database) -> dict[str, int]:
