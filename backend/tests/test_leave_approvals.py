@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models import AUDIT_LOGS, LEAVE_REQUESTS, NOTIFICATIONS, USERS
+from app.models import AUDIT_LOGS, LEAVE_DELEGATIONS, LEAVE_REQUESTS, NOTIFICATIONS, USERS
 from app.security import hash_password
 from app.services import leave as leave_service
 from tests.helpers import signup_employee
@@ -102,7 +102,7 @@ def test_reporting_manager_approves_by_default_not_hr(client, admin_headers, org
     assert [item["id"] for item in queue["items"]] == [request["id"]] and queue["items"][0]["decide_as"] == "approver"
     # The skip-level manager is not an approver for this type: nothing waits for Vikram.
     assert client.get(f"{ME}/team-requests", headers=org["vikram"]).json()["total"] == 0
-    assert _decide(client, org["vikram"], request["id"]).status_code == 403
+    assert _decide(client, org["vikram"], request["id"]).status_code == 404  # not involved: not told it exists
 
     approved = _decide(client, org["ravi"], request["id"])
     assert approved.status_code == 200 and approved.json()["status"] == "approved"
@@ -230,7 +230,7 @@ def test_delegation_lets_a_colleague_decide_on_the_managers_behalf(client, org, 
     assert [d["id"] for d in client.get(f"{HR}/delegations", headers=hr_manager).json()] == [delegation_id]
     assert client.post(f"{ME}/delegations/{delegation_id}/revoke", headers=org["ravi"]).json()["status"] == "revoked"
     later = _apply(client, org["asha"], day="2026-12-16")
-    assert _decide(client, org["meera"], later["id"]).status_code == 403
+    assert _decide(client, org["meera"], later["id"]).status_code == 404  # no longer handling Ravi's approvals
 
 
 def test_requests_from_before_approval_chains_get_one(client, org, hr_manager, db):
@@ -282,7 +282,9 @@ def test_only_admins_assign_or_revoke_the_hr_manager_role(client, admin_headers,
     assert client.patch("/api/v1/auth/users/admin-id/role", json={"role": "recruiter"}, headers=admin_headers).status_code == 409
     granted = client.patch("/api/v1/auth/users/recruiter-id/role", json={"role": "hr_manager", "reason": "Promoted"}, headers=admin_headers)
     assert granted.status_code == 200 and granted.json()["role"] == "hr_manager"
-    assert client.get(f"{HR}/requests", headers=recruiter_headers).status_code == 401  # old session ends: sign in again
+    ended = client.get(f"{HR}/requests", headers=recruiter_headers)  # old session ends: sign in again
+    assert ended.status_code == 401 and "password" not in ended.json()["detail"].split("(")[0]  # not "password changed"
+    assert "session has ended" in ended.json()["detail"]
     assert client.get(f"{HR}/requests", headers=_login(client, "recruiter@example.com")).status_code == 200
     audit = db[AUDIT_LOGS].find_one({"event": "hr_role_changed", "target_user_id": "recruiter-id"})
     assert audit["user_id"] == "admin-id" and audit["before"] == "recruiter" and audit["after"] == "hr_manager" and audit["reason"] == "Promoted"
@@ -290,3 +292,61 @@ def test_only_admins_assign_or_revoke_the_hr_manager_role(client, admin_headers,
     revoked = client.patch("/api/v1/auth/users/recruiter-id/role", json={"role": "recruiter"}, headers=admin_headers)
     assert revoked.json()["role"] == "recruiter"
     assert client.get(f"{HR}/requests", headers=_login(client, "recruiter@example.com")).status_code == 403
+
+
+# --- Regression tests from the code review of the approval workflow -----------------------------------------------
+
+def test_changing_the_escalation_time_applies_to_requests_already_waiting(client, admin_headers, org, db):
+    request = _apply(client, org["asha"])
+    assert db[LEAVE_REQUESTS].find_one({"_id": request["id"]})["current_due_at"] is not None  # default 3 days
+    # The level has already waited 5 days. Escalation off means nothing moves, also for requests made before.
+    five_days_ago = datetime.now(timezone.utc) - timedelta(days=5)
+    db[LEAVE_REQUESTS].update_one({"_id": request["id"]}, {"$set": {"approval_steps.0.entered_at": five_days_ago}})
+    assert client.patch(f"{HR}/settings", json={"escalation_days": 0}, headers=admin_headers).status_code == 200
+    stored = db[LEAVE_REQUESTS].find_one({"_id": request["id"]})
+    assert stored["current_due_at"] is None and stored["approval_steps"][0]["due_at"] is None
+    assert leave_service.escalate_overdue(db) == 0
+    # Turned back on at 3 days: it has waited longer than that, so it moves on at the next run.
+    assert client.patch(f"{HR}/settings", json={"escalation_days": 3}, headers=admin_headers).status_code == 200
+    assert db[LEAVE_REQUESTS].find_one({"_id": request["id"]})["current_due_at"] is not None
+    assert leave_service.escalate_overdue(db) == 1
+    assert db[AUDIT_LOGS].find_one({"event": "leave_settings_updated", "after": {"escalation_days": 3}})["rescheduled_requests"] == 1
+
+
+def test_people_with_no_part_in_a_request_are_not_told_about_it(client, org, hr_manager, db):
+    from fastapi import HTTPException
+
+    request = _apply(client, org["asha"])
+    meera = db[USERS].find_one({"email": "meera@example.com"})  # Ravi's peer: no part in Asha's leave
+    pending = _decide(client, org["meera"], request["id"])
+    assert pending.status_code == 404 and pending.json()["detail"] == "Leave request not found."  # not "waiting for Ravi"
+    assert _decide(client, org["ravi"], request["id"]).json()["status"] == "approved"
+    decided = _decide(client, org["meera"], request["id"])
+    assert decided.status_code == 404 and "approved" not in decided.json()["detail"]
+    with pytest.raises(HTTPException) as caught:  # the assistant's view of a request follows the same rule
+        leave_service.request_view(db, request["id"], meera)
+    assert caught.value.status_code == 404
+    # The applicant, the approver and HR still see it.
+    for email in ("asha@example.com", "ravi@example.com", "hrm@example.com"):
+        assert leave_service.request_view(db, request["id"], db[USERS].find_one({"email": email})).status == "approved"
+
+
+def test_managers_hand_approvals_only_to_colleagues_near_their_team(client, admin_headers, org, db):
+    zoya = _employee(client, admin_headers, "zoya@example.com", "Zoya Khan")  # another part of the company
+    _account(client, "zoya@example.com")
+    offered = {c["id"] for c in client.get(f"{ME}/delegates", headers=org["ravi"]).json()}
+    assert org["ids"]["meera"] in offered and zoya["id"] not in offered
+    far = client.post(f"{ME}/delegations", json={"delegate_employee_id": zoya["id"], "start_date": "2026-12-11",
+                                                  "end_date": "2026-12-31"}, headers=org["ravi"])
+    assert far.status_code == 422 and "colleague" in far.json()["detail"]
+    assert db[LEAVE_DELEGATIONS].count_documents({}) == 0
+    near = client.post(f"{ME}/delegations", json={"delegate_employee_id": org["ids"]["meera"], "start_date": "2026-12-11",
+                                                   "end_date": "2026-12-31"}, headers=org["ravi"])
+    assert near.status_code == 201
+
+
+def test_the_hr_queue_shows_the_soonest_leave_first(client, org, hr_manager):
+    later = _apply(client, org["vikram"], day="2026-12-28")  # Vikram has no manager: both go to HR
+    sooner = _apply(client, org["vikram"], day="2026-12-15")
+    queue = client.get(f"{HR}/requests", params={"waiting_for_hr": True}, headers=hr_manager).json()
+    assert [item["id"] for item in queue["items"]] == [sooner["id"], later["id"]]

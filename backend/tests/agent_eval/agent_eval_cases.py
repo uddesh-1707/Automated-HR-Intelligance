@@ -124,6 +124,13 @@ EMPLOYEE = [
     ("manager", "approve leave {leave}", "time", "decide_leave"),
     ("manager", "how many leaves do I have", "time", "my_leave_balances"),
     ("manager", "check in", "time", "check_in"),
+    # Onboarding (milestone 3): the new joiner's own checklist and documents; a manager's new joiners.
+    ("employee", "what do I still need to submit?", "onboarding", "missing_documents"),
+    ("employee", "which documents are still missing for my onboarding", "onboarding", "missing_documents"),
+    ("employee", "show my onboarding checklist", "onboarding", "onboarding_status"),
+    ("employee", "how is my onboarding going", "onboarding", "onboarding_status"),
+    ("employee", "mark the handbook task as done on my onboarding", "onboarding", "complete_onboarding_task"),
+    ("manager", "onboarding tasks for my new joiners", "onboarding", "onboarding_status"),
 ]
 
 HR_COMMON = [
@@ -193,6 +200,34 @@ HR_COMMON = [
     ("tell me about application {app}", "recruitment", "application_details"),
     ("show the resume details for candidate {app}", "recruitment", "application_details"),
     # Recruitment: interview outcomes
+    # One candidate's decision summary (candidate_decision), added with the recruitment pipeline milestone 1.
+    ("is Pallavi ready for an offer?", "recruitment", "candidate_decision"),
+    ("decision summary for Pallavi Ranamale", "recruitment", "candidate_decision"),
+    ("how did Pallavi do in her interviews", "recruitment", "candidate_decision"),
+    ("where does Pallavi stand", "recruitment", "candidate_decision"),
+    # Offers (milestone 2): prepare, send and follow one candidate's offer; pay never goes through the assistant.
+    ("prepare an offer for Pallavi Ranamale", "recruitment", "prepare_offer"),
+    ("draft an offer for Pallavi joining 15 Jan", "recruitment", "prepare_offer"),
+    ("send the offer to Pallavi Ranamale", "recruitment", "send_offer"),
+    ("offer status for Pallavi", "recruitment", "offer_status"),
+    ("has Pallavi accepted the offer?", "recruitment", "offer_status"),
+    ("did Pallavi decline the offer", "recruitment", "offer_status"),
+    # Hire and onboarding (milestone 3)
+    ("confirm the hire of Pallavi Ranamale", "recruitment", "confirm_hire"),
+    ("hire Pallavi", "recruitment", "confirm_hire"),
+    ("onboarding status for Ravi Kumar", "onboarding", "onboarding_status"),
+    ("who is onboarding right now", "onboarding", "onboarding_status"),
+    ("what documents are still missing for Ravi Kumar", "onboarding", "missing_documents"),
+    ("mark induction as done on Ravi Kumar's onboarding checklist", "onboarding", "complete_onboarding_task"),
+    # Hiring analytics (milestone 4)
+    ("show the hiring funnel", "recruitment", "hiring_funnel"),
+    ("what's our time to hire?", "recruitment", "hiring_funnel"),
+    ("offer acceptance rate for the last 6 months", "recruitment", "hiring_funnel"),
+    ("hiring funnel for Workflow Engineer in the last 30 days", "recruitment", "hiring_funnel"),
+    ("where do our candidates come from", "recruitment", "hiring_funnel"),
+    ("conversion rate this quarter", "recruitment", "hiring_funnel"),
+    ("recruitment metrics for all jobs", "recruitment", "hiring_funnel"),
+    ("time to fill for Workflow Engineer", "recruitment", "hiring_funnel"),
     ("interview outcomes for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("who passed the technical interview for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("interview feedback for Workflow Engineer", "recruitment", "interview_outcomes"),
@@ -203,7 +238,15 @@ HR_COMMON = [
     ("Schedule Technical Interview 2 for the Workflow Engineer candidates", "recruitment", "prepare_interview_schedule"),
     ("book round 2 interviews for passed candidates of Workflow Engineer", "recruitment", "prepare_interview_schedule"),
     ("reschedule Pallavi's interview to next week", "recruitment", "prepare_interview_schedule"),
-    ("schedule interviews for Data Analyst next week", "recruitment", "prepare_interview_schedule"),
+    ("schedule interviews for Workflow Engineer next week", "recruitment", "prepare_interview_schedule"),  # has rounds
+    # Data Analyst has no interview rounds: the assistant offers the rounds card first (and prepares the plan when HR
+    # accepts it). Until 2026-12-11 this case expected prepare_interview_schedule, whose answer was "Configure rounds
+    # before scheduling"; the review asked to keep that phrasing for a job with rounds (the case above) instead.
+    ("schedule interviews for Data Analyst next week", "recruitment", "set_interview_rounds"),
+    # Review findings (2026-12-10): scheduling words never replace a job's rounds; asking who passed is a read.
+    ("Arrange interviews for the shortlisted Workflow Engineer candidates tomorrow", "recruitment", "prepare_interview_schedule"),
+    ("Create a schedule for the technical round of Workflow Engineer next week", "recruitment", "prepare_interview_schedule"),
+    ("show candidates who passed the technical round for Workflow Engineer", "recruitment", "interview_outcomes"),
     ("how do I schedule an interview", "recruitment", None),  # a question, not an instruction
     # Recruitment: shortlisting (proposal)
     ("shortlist candidates for Workflow Engineer", "recruitment", "shortlist_candidates"),
@@ -224,6 +267,12 @@ HR_COMMON = [
     ("move application {app} to screening", "recruitment", "set_application_stage"),
     ("reject application {app}", "recruitment", "set_application_stage"),
     ("reject {app}", "recruitment", "set_application_stage"),  # the ref is an application, not a leave request
+    ("reject Ravi Kumar", "recruitment", "search_applications"),  # a name, not leave: look the candidate up, then propose
+    ("publish Workflow Engineer with 60% matching criteria", "recruitment", "publish_job"),  # an existing job: never a new draft
+    ("publish the job posting for Data Analyst", "recruitment", "publish_job"),
+    # Recruitment: interview steps (rounds card, a job without rounds, outcomes)
+    ("set up interview rounds for Data Analyst", "recruitment", "set_interview_rounds"),
+    ("Ravi Kumar passed Technical Interview 1", "recruitment", "record_interview_outcome"),
     ("mark candidate {app} as offer", "recruitment", "set_application_stage"),
     ("move candidate {app} to hired", "recruitment", "set_application_stage"),
     ("move application {app}", "recruitment", None),  # no stage: ask

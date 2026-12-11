@@ -128,3 +128,24 @@
 
 /* Short laptop screens: keep Sign out in view */
 @media (max-height: 940px) { .privacy-note { display: none; } }
+
+/* HR assistant: interview rounds card */
+@media (max-width: 640px) {
+  .agent-round-edit { grid-template-columns: 1fr; }
+}
+
+/* Onboarding: task rows stack on narrow screens. */
+@media (max-width: 760px) {
+  .onboarding-task { grid-template-columns: 1fr; gap: 6px; }
+  .onboarding-task-actions { justify-content: flex-start; }
+  .onboarding-template-tasks thead { display: none; }
+  .onboarding-template-tasks tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
+}
+
+@media (max-width: 760px) {
+  .analytics-grid { grid-template-columns: 1fr; }
+  .status-steps { grid-template-columns: 1fr; }
+  .status-step { grid-template-columns: 18px 1fr; border-top: 0; border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
+  .status-step.done { border-left-color: var(--positive); }
+  .status-step.current { border-left-color: var(--accent); }
+}

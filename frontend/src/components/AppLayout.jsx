@@ -12,8 +12,8 @@ function hrNavGroups(user) {
   const leave = canManageLeave(user) ? [{ to: "/leave", icon: "☂", label: "Leave" }] : [];
   return [
     { items: [{ to: "/", icon: "◫", label: "Overview" }] },
-    { label: "HIRING", items: [{ to: "/recruitment", icon: "♙", label: "Recruitment" }, { to: "/interviews", icon: "◷", label: "Interviews" }] },
-    { label: "PEOPLE", items: [{ to: "/employees", icon: "♟", label: "People" }, { to: "/attendance", icon: "◴", label: "Attendance" }, ...leave, { to: "/documents", icon: "▤", label: "Documents" }] },
+    { label: "HIRING", items: [{ to: "/recruitment", icon: "♙", label: "Recruitment" }, { to: "/interviews", icon: "◷", label: "Interviews" }, { to: "/hiring-analytics", icon: "▥", label: "Hiring analytics" }] },
+    { label: "PEOPLE", items: [{ to: "/employees", icon: "♟", label: "People" }, { to: "/onboarding", icon: "✓", label: "Onboarding" }, { to: "/attendance", icon: "◴", label: "Attendance" }, ...leave, { to: "/documents", icon: "▤", label: "Documents" }] },
     { label: "TOOLS", items: [{ to: "/assistant", icon: "✧", label: "HR assistant" }] },
     ...(isAdmin ? [{ label: "ADMIN", items: [{ to: "/payroll", icon: "₹", label: "Payroll" }, { to: "/team", icon: "✉", label: "Team access" }] }] : []),
   ];

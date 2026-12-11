@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import InterviewForm from "../components/InterviewForm";
 import InterviewRoundEditor from "../components/InterviewRoundEditor";
 import InterviewSchedulingAssistant from "../components/InterviewSchedulingAssistant";
+import PipelineInbox from "../components/PipelineInbox";
 import { EmptyState, ErrorMessage } from "../components/Feedback";
 import { apiRequest } from "../services/api";
 import { useToast } from "../components/Toast";
@@ -137,6 +138,7 @@ export default function InterviewsPage() {
     <div>
       <div className="page-heading"><div><div className="eyebrow">HIRING</div><h1>Interviews</h1><p className="muted">Interview rounds for each job, scheduling plans and every booked interview.</p></div>{!selected && <button className="button button-primary" onClick={() => setSelected({})}>＋ Schedule interview</button>}</div>
       <ErrorMessage>{error}</ErrorMessage>
+      <PipelineInbox highlightPlanId={searchParams.get("plan") || ""} onBooked={() => load(true)} />
       <InterviewSchedulingAssistant jobs={jobs} onBooked={load} />
       <InterviewRoundEditor jobs={jobs} onSaved={updateConfiguredRounds} />
       {selected && <section className="panel schedule-panel"><div className="panel-heading"><div><div className="eyebrow">{selected.id ? "EDIT" : "NEW INTERVIEW"}</div><h2>{selected.id ? "Edit interview" : "Schedule an interview"}</h2></div></div><InterviewForm key={selected.id || prefillId || "new"} applications={applications} initial={selected.id ? selected : prefillId ? { application_id: prefillId } : null} busy={busy} onSubmit={submit} onCancel={() => { setSelected(null); setPrefillId(""); }} /></section>}

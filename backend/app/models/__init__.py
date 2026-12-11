@@ -39,10 +39,30 @@ SCHEDULER_JOBS = "scheduler_jobs"
 AGENT_CONVERSATIONS = "agent_conversations"
 AGENT_RUNS = "agent_runs"
 AGENT_ACTIONS = "agent_actions"
+EMBEDDING_CACHE = "embedding_cache"  # text vectors by hash of (model, dimensions, version, text): resume chunks, JD criteria
+SHORTLIST_RUNS = "shortlist_runs"  # shortlists ranked in the background (queued -> running -> done | failed)
+PIPELINE_TASKS = "pipeline_tasks"  # next steps prepared after hiring events (services/pipeline_triggers.py)
+OFFERS = "offers"  # job offers: draft -> approval (admin) -> sent -> accepted / declined (services/offers.py)
+ONBOARDINGS = "onboardings"  # one onboarding checklist per new joiner (services/onboarding.py)
+ONBOARDING_TEMPLATES = "onboarding_templates"  # checklist templates: "default" plus one per department
 
 
 def new_id() -> str:
     return str(uuid4())
+
+
+def ensure_ttl(db: Database, collection: str, field: str, seconds: int) -> None:
+    """A TTL index whose lifetime comes from a setting: create it, or change it in place when the setting changed.
+
+    create_index with a different expireAfterSeconds on an existing index fails (IndexOptionsConflict) and would stop
+    the API from starting; collMod updates the lifetime without rebuilding the index.
+    """
+    for index in db[collection].list_indexes():
+        if dict(index["key"]) == {field: 1}:
+            if index.get("expireAfterSeconds") != seconds:
+                db.command("collMod", collection, index={"keyPattern": {field: 1}, "expireAfterSeconds": seconds})
+            return
+    db[collection].create_index(field, expireAfterSeconds=seconds)
 
 
 def create_indexes(db: Database) -> None:
@@ -58,6 +78,7 @@ def create_indexes(db: Database) -> None:
     )
     db[APPLICATIONS].create_index("stage")
     db[APPLICATIONS].create_index("applied_at")
+    db[APPLICATIONS].create_index("status_token_hash", sparse=True)  # the candidate's status link
     db[APPLICATIONS].create_index([("job_id", 1), ("stage", 1), ("ats_score", -1)])
     db[APPLICATIONS].create_index([("processing_status", 1), ("updated_at", 1)])
     db[INTERVIEWS].create_index("application_id")
@@ -139,6 +160,27 @@ def create_indexes(db: Database) -> None:
     db[AGENT_CONVERSATIONS].create_index("updated_at", expireAfterSeconds=90 * 24 * 3600)  # idle chats kept 90 days
     db[AGENT_RUNS].create_index([("user_id", 1), ("created_at", -1)])
     db[AGENT_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # traces kept 90 days
+    from app.core.config import settings
+    ensure_ttl(db, EMBEDDING_CACHE, "created_at", settings.embedding_cache_days * 24 * 3600)
+    # One shortlist run at a time per job: "active" is set only while it is queued or running.
+    db[SHORTLIST_RUNS].create_index("job_id", unique=True, name="one_active_run_per_job",
+                                    partialFilterExpression={"active": {"$eq": True}})
+    db[SHORTLIST_RUNS].create_index([("status", 1), ("created_at", 1)])
+    db[SHORTLIST_RUNS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)
+    # One open offer per application ("open" is dropped when an offer is withdrawn).
+    db[OFFERS].create_index("application_id", unique=True, name="one_open_offer_per_application",
+                            partialFilterExpression={"open": {"$eq": True}})
+    db[OFFERS].create_index("code", unique=True)
+    db[OFFERS].create_index("token_hash", sparse=True)
+    db[OFFERS].create_index([("status", 1), ("expires_at", 1)])
+    db[OFFERS].create_index("employee_id", sparse=True)
+    db[ONBOARDINGS].create_index("employee_id", unique=True)
+    db[ONBOARDINGS].create_index([("status", 1), ("joining_date", 1)])
+    db[ONBOARDING_TEMPLATES].create_index("department_id", unique=True, name="one_template_per_department",
+                                          partialFilterExpression={"department_id": {"$type": "string"}})
+    db[PIPELINE_TASKS].create_index("key", unique=True)
+    db[PIPELINE_TASKS].create_index([("status", 1), ("created_at", 1)])
+    db[PIPELINE_TASKS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600, name="pipeline_tasks_ttl")
     db[AGENT_ACTIONS].create_index([("user_id", 1), ("status", 1), ("created_at", -1)])
     db[AGENT_ACTIONS].create_index([("status", 1), ("expires_at", 1)])
     db[AGENT_ACTIONS].create_index("created_at", expireAfterSeconds=90 * 24 * 3600)  # the audit log keeps the record

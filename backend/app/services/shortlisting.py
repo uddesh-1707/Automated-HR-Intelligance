@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from app.core.config import settings
 from app.services.resume_parser import EMAIL_RE, PHONE_RE, extract_text, parse_resume, resume_chunks, split_resume_sections
+from app.services.semantic_matching import embed_queries
 from app.services.skills import excerpt_around, find_skill
 
 logger = logging.getLogger(__name__)
@@ -96,20 +97,43 @@ def _check(term: str, text: str, sections: dict[str, str]) -> dict:
     return {"requirement": term, "status": "not_evidenced", "method": "none", "evidence": None, "section": None}
 
 
-def _semantic_pass(embedder, items: list[dict], chunks: list[dict], sections: dict[str, str]) -> bool:
-    """Upgrade unresolved requirements when a resume chunk is semantically close. Returns True if it ran."""
+def semantic_threshold() -> float:
+    """Similarity from which a resume line counts as related evidence: it depends on the embedding model."""
+    from app.services.semantic_matching import embedding_provider
+
+    if embedding_provider() == "pinecone":
+        return settings.shortlist_semantic_threshold_pinecone
+    return settings.shortlist_semantic_threshold
+
+
+def _semantic_strength(similarity: float) -> float:
+    """0-1 strength of a responsibility match from its similarity (Pinecone's scale is mapped; OpenAI's / 0.6)."""
+    from app.services.semantic_matching import embedding_provider, similarity_strength
+
+    return similarity_strength(similarity) if embedding_provider() == "pinecone" else min(1.0, similarity / 0.6)
+
+
+def _semantic_pass(embedder, items: list[dict], chunks: list[dict], chunk_vectors, sections: dict[str, str]) -> bool:
+    """Upgrade unresolved requirements when a resume chunk is semantically close. Returns True if it ran.
+
+    ``chunk_vectors()`` gives the resume's chunk vectors, embedded once per assessment (None when unavailable); only
+    the requirement texts are embedded here (and, with a cached embedder, once per job).
+    """
     unresolved = [item for item in items if item["status"] == "not_evidenced"]
     if not unresolved or not chunks:
         return False
+    vectors = chunk_vectors()
+    if vectors is None:
+        return False
     try:
-        vectors = embedder.embed([chunk["text"] for chunk in chunks] + [item["requirement"] for item in unresolved])
+        requirement_vectors = embed_queries(embedder, [item["requirement"] for item in unresolved])
     except Exception as exc:
         logger.warning("Semantic requirement check unavailable (%s)", type(exc).__name__)
         return False
-    chunk_vectors, requirement_vectors = vectors[: len(chunks)], vectors[len(chunks):]
+    chunk_vectors = vectors
     for item, vector in zip(unresolved, requirement_vectors):
         score, index = max((_cosine(vector, cv), i) for i, cv in enumerate(chunk_vectors))
-        if score >= settings.shortlist_semantic_threshold:
+        if score >= semantic_threshold():
             excerpt = re.sub(r"\s+", " ", chunks[index]["text"])[:300]
             item.update(status="related", method="semantic", evidence=excerpt, section=chunks[index]["section"],
                         similarity=round(score, 3))
@@ -172,15 +196,31 @@ def failed_assessment(reason: str) -> dict:
     }
 
 
-def assess_candidate(job: dict, parsed: dict, text: str, *, embedder=None, llm=None, weights: dict | None = None) -> dict:
+def assess_candidate(job: dict, parsed: dict, text: str, *, embedder=None, llm=None, weights: dict | None = None,
+                     chunks: list[dict] | None = None) -> dict:
+    """``chunks``: the resume's redacted chunks when the caller already made them (resume processing passes the ones
+    the match score uses, so a cached embedder embeds them once for both)."""
     sections = split_resume_sections(text)
     required, preferred, responsibilities = requirements(job)
     required_items = [_check(term, text, sections) for term in required]
     preferred_items = [_check(term, text, sections) for term in preferred]
-    chunks = resume_chunks(_redact(text))
+    if chunks is None:
+        chunks = resume_chunks(_redact(text))
+    embedded: dict[str, list | None] = {}
+
+    def chunk_vectors() -> list | None:
+        """The chunks' vectors, embedded at most once in this assessment."""
+        if "chunks" not in embedded:
+            try:
+                embedded["chunks"] = embedder.embed([chunk["text"] for chunk in chunks]) if chunks else None
+            except Exception as exc:
+                logger.warning("Resume embeddings unavailable (%s)", type(exc).__name__)
+                embedded["chunks"] = None
+        return embedded["chunks"]
+
     semantic_used = False
     if embedder is not None:
-        semantic_used = _semantic_pass(embedder, required_items + preferred_items, chunks, sections)
+        semantic_used = _semantic_pass(embedder, required_items + preferred_items, chunks, chunk_vectors, sections)
     llm_used, llm_summary = (False, None)
     if llm is not None and settings.shortlist_use_llm:
         llm_used, llm_summary = _llm_pass(llm, job, text, required_items + preferred_items)
@@ -189,21 +229,23 @@ def assess_candidate(job: dict, parsed: dict, text: str, *, embedder=None, llm=N
     responsibility_hits = []
     if responsibilities:
         resume_words = _words(text)
-        vectors = None
+        resume_vectors = responsibility_vectors = None
         if embedder is not None and chunks:
-            try:
-                vectors = embedder.embed([c["text"] for c in chunks] + responsibilities)
-                semantic_used = True
-            except Exception:
-                vectors = None
+            resume_vectors = chunk_vectors()
+            if resume_vectors:
+                try:
+                    responsibility_vectors = embed_queries(embedder, responsibilities)
+                    semantic_used = True
+                except Exception:
+                    responsibility_vectors = None
         for index, line in enumerate(responsibilities):
             overlap = len(_words(line) & resume_words) / max(1, len(_words(line)))
             semantic = None
-            if vectors:
-                semantic = max(_cosine(vectors[len(chunks) + index], vectors[i]) for i in range(len(chunks)))
-            strength = max(overlap if overlap >= 0.34 else 0, min(1.0, (semantic or 0) / 0.6) if (semantic or 0) >= settings.shortlist_semantic_threshold else 0)
+            if resume_vectors and responsibility_vectors:
+                semantic = max(_cosine(responsibility_vectors[index], vector) for vector in resume_vectors)
+            strength = max(overlap if overlap >= 0.34 else 0, _semantic_strength(semantic or 0) if (semantic or 0) >= semantic_threshold() else 0)
             responsibility_hits.append({"responsibility": line, "strength": round(strength, 2),
-                                        "method": "semantic" if semantic and strength and semantic / 0.6 >= overlap else "lexical"})
+                                        "method": "semantic" if semantic and strength and _semantic_strength(semantic) >= overlap else "lexical"})
 
     all_terms = required + preferred
     def relevant(entries_text: str) -> list[dict]:
@@ -290,11 +332,12 @@ def assess_candidate(job: dict, parsed: dict, text: str, *, embedder=None, llm=N
 def default_services() -> tuple[object | None, object | None]:
     """Configured embedder and LLM, or None for whichever is unavailable."""
     embedder = llm = None
-    if settings.embedding_api_key:
-        from app.services.semantic_matching import OpenAIEmbeddingClient
+    from app.services.semantic_matching import embedding_client, embeddings_configured
+
+    if embeddings_configured():
 
         try:
-            embedder = OpenAIEmbeddingClient()
+            embedder = embedding_client()  # one client per process, with a time limit
         except Exception:
             embedder = None
     if settings.shortlist_use_llm:
@@ -316,7 +359,13 @@ def assess_resume_file(job: dict, candidate: dict, application: dict, embedder=N
     except (OSError, ValueError, KeyError) as exc:
         return failed_assessment(str(exc) if isinstance(exc, ValueError) else "The resume file could not be read.")
     parsed = parse_resume(text)
-    return assess_candidate(job, parsed, text, embedder=embedder, llm=llm)
+    return assess_candidate(job, parsed, text, embedder=embedder, llm=llm, chunks=matching_chunks(text, candidate.get("name")))
+
+
+def matching_chunks(text: str, candidate_name: str | None) -> list[dict]:
+    """The same chunks resume processing embedded (contact details and name removed), so re-assessing hits the cache."""
+    from app.services.semantic_matching import safe_chunks
+    return safe_chunks(text, candidate_name)
 
 
 def rank_and_status(assessed: list[tuple[dict, dict]], limit: int) -> list[dict]:

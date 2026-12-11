@@ -18,6 +18,19 @@ from app.models import USERS, create_indexes
 from app.security import hash_password
 
 
+@pytest.fixture(autouse=True)
+def no_embedding_services(monkeypatch):
+    """No test reaches the real embedding service or Pinecone, whatever keys the developer's .env holds."""
+    from app.services import semantic_resolver
+
+    monkeypatch.setattr(settings, "embedding_api_key", None)
+    monkeypatch.setattr(settings, "pinecone_api_key", None)
+    monkeypatch.setattr(settings, "pinecone_index_host", None)
+    monkeypatch.setattr(settings, "embedding_provider", "auto")
+    monkeypatch.setattr(semantic_resolver, "_unavailable_until", 0.0)
+    semantic_resolver._vector_cache.clear()
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
     mongo_client = mongomock.MongoClient(tz_aware=True)
@@ -47,9 +60,16 @@ def client(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
         monkeypatch.setattr(settings, name, None)
     monkeypatch.setattr(settings, "meeting_provider", "none")
     monkeypatch.setattr(settings, "agent_api_base_url", None)
+    # Scripted fake LLMs answer the specialist's calls; routing tests turn the router call back on themselves.
+    monkeypatch.setattr(settings, "agent_llm_routing", False)
     monkeypatch.setattr(settings, "smtp_host", None)
     monkeypatch.setattr(settings, "email_backend", "smtp")  # a developer's EMAIL_BACKEND=console must not leak in
     monkeypatch.setattr(settings, "google_calendar_service_account_file", None)
+    # Shortlist runs go to a worker pool in the app; tests run them inline so results are there when the call returns.
+    from app.services import shortlist_runs
+    monkeypatch.setattr(shortlist_runs, "_submit", lambda db, run_id: shortlist_runs.execute(db, run_id))
+    from app.services import pipeline_triggers
+    monkeypatch.setattr(pipeline_triggers, "_submit", lambda db, task_id: pipeline_triggers.process(db, task_id))
 
     def override_get_database() -> Generator[Database, None, None]:
         yield test_db

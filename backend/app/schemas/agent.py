@@ -42,8 +42,11 @@ class ChatResponse(BaseModel):
     conversation_id: str
     reply: str
     domain: str
-    specialist: str = "general"  # time, people, payroll, documents, recruitment or general
+    specialist: str = "general"  # time, people, payroll, documents, recruitment or general; "a+b" when several answered
+    specialists: list[str] = []  # the specialists that answered parts of the message, in order
+    consulted: list[str] = []  # specialists the answering one asked for facts (agent-to-agent)
     mode: Literal["rules", "llm"]
+    routed_by: Literal["rules", "llm"] = "rules"  # who chose the specialist: keyword rules or the model
     actions: list[AgentAction]
     plans: list[dict] = []  # interview scheduling plans prepared in this reply; HR confirms them separately
     tool_calls: list[ToolCallSummary]
@@ -78,6 +81,7 @@ class ConversationMessage(BaseModel):
     at: datetime
     action_ids: list[str] = Field(default_factory=list)
     specialist: str | None = None
+    consulted: list[str] = Field(default_factory=list)  # specialists asked for facts while answering
     actions: list[AgentAction] = Field(default_factory=list)  # the cards this reply showed, in their current state
     plan_ids: list[str] = Field(default_factory=list)  # interview plans this reply prepared (reload each one)
 

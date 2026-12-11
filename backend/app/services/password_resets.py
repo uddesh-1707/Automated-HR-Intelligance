@@ -167,11 +167,14 @@ def complete_reset(db: Database, token: str, password: str) -> None:
             {"$set": {"password_hash": hash_password(password), "password_changed_at": now}, "$inc": {"session_version": 1}},
         )
     except PyMongoError:
-        # Nothing changed: let the same link work again.
-        db[PASSWORD_RESETS].update_one({"_id": reset["_id"]}, {"$set": {"used_at": None, "open": True}})
+        # Nothing changed: let the same link work again (unless a newer one replaced it). The original error is
+        # the one reported, even if undoing fails too.
+        try:
+            _reopen(db, reset["_id"])
+        except PyMongoError:
+            logger.exception("Could not reopen password reset link %s after a failed change", reset["_id"])
         raise
     if changed is None:  # deactivated in the moment between the check and the change
-        db[PASSWORD_RESETS].update_one({"_id": reset["_id"]}, {"$set": {"used_at": None, "open": True}})
         _cancel(db, reset["_id"])
         raise deactivated
     db[AUDIT_LOGS].insert_one({"event": "password_reset_completed", "reset_id": reset["_id"], "employee_id": reset["employee_id"],
@@ -179,7 +182,18 @@ def complete_reset(db: Database, token: str, password: str) -> None:
     _tell_employee(db, reset)
 
 
+def _reopen(db: Database, reset_id: str) -> None:
+    """Undo marking a link used after the password could not be changed. If an administrator made a newer link in the
+    meantime, that one is the open link (one per account), so this one counts as replaced instead."""
+    try:
+        db[PASSWORD_RESETS].update_one({"_id": reset_id, "revoked_at": None}, {"$set": {"used_at": None, "open": True}})
+    except DuplicateKeyError:
+        db[PASSWORD_RESETS].update_one({"_id": reset_id}, {"$set": {"used_at": None, "revoked_at": _now()}, "$unset": {"open": ""}})
+
+
 def _cancel(db: Database, reset_id: str) -> None:
-    """The account can't sign in any more, so the link is closed without changing the password."""
+    """The account can't sign in any more, so the link is closed without changing the password (also when it was
+    marked used a moment before the change was refused)."""
     db[PASSWORD_RESETS].update_one({"_id": reset_id, "revoked_at": None},
-                                   {"$set": {"revoked_at": _now(), "revoked_reason": "account_deactivated"}, "$unset": {"open": ""}})
+                                   {"$set": {"used_at": None, "revoked_at": _now(), "revoked_reason": "account_deactivated"},
+                                    "$unset": {"open": ""}})

@@ -14,6 +14,7 @@ export default function JobFields({ title, onTitle, details, onDetails, suggeste
       <label>Required skills <small>Comma-separated</small> {mark("required_skills")}<input aria-label="Required skills" value={details.required_skills} onChange={set("required_skills")} placeholder="Python, distributed systems" /></label>
       <label>Preferred skills <small>Comma-separated</small> {mark("preferred_skills")}<input aria-label="Preferred skills" value={details.preferred_skills} onChange={set("preferred_skills")} placeholder="AWS, Kubernetes" /></label>
       <label>Minimum experience (years) {mark("minimum_experience")}<input aria-label="Minimum experience" type="number" min="0" max="80" step="0.5" value={details.minimum_experience} onChange={set("minimum_experience")} /></label>
+      <label>Openings <small>People to hire</small><input aria-label="Openings" type="number" min="1" max="1000" step="1" value={details.openings ?? 1} onChange={set("openings")} /></label>
       <label>Application deadline {mark("deadline")}<input aria-label="Application deadline" type="datetime-local" value={details.deadline} onChange={set("deadline")} /></label>
     </div>
   );

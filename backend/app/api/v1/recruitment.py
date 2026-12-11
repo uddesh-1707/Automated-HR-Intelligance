@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -46,7 +46,10 @@ from app.schemas import (
     ShortlistRequest,
     SemanticSearchResult,
 )
-from app.services import screening
+from app.schemas.offers import OfferToken
+from app.services import (
+    application_status, email_drafts, hiring_decision, pipeline_triggers, recruitment_analytics, screening, shortlist_runs,
+)
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
@@ -62,7 +65,7 @@ from app.services.recruitment_agent import (
     AgentProviderError,
     run_recruitment_agent,
 )
-from app.services.semantic_matching import MatchingNotConfigured, OpenAIEmbeddingClient, PineconeVectorIndex
+from app.services.semantic_matching import MatchingNotConfigured, search_resumes, vector_index
 from pydantic import EmailStr, ValidationError
 
 router = APIRouter()
@@ -273,6 +276,7 @@ def create_application(
         "candidate_id": candidate_id,
         "job_id": job["_id"],
         "stage": "needs_review",
+        "source": "google_forms",  # where the application came from (hiring analytics)
         "parsed_resume": parsed,
         "resume_path": stored_path,
         "resume_filename": Path(filename).name,
@@ -457,81 +461,12 @@ def archive_job(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     return job_response(db[JOBS].find_one({"_id": job_id}), db)
 
 
-def _shortlist_rows(db: MongoDatabase, job_id: str) -> list[dict]:
-    rows = []
-    for application in db[APPLICATIONS].find({"job_id": job_id, "shortlist_status": {"$exists": True}}):
-        candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
-        assessment = application.get("assessment") or {}
-        rows.append({
-            "application_id": application["_id"],
-            "candidate_name": candidate.get("name"),
-            "candidate_email": candidate.get("email"),
-            "rank": application.get("shortlist_rank"),
-            "status": application.get("shortlist_status"),
-            "score": assessment.get("overall"),
-            "explanation": assessment.get("explanation"),
-            "required_skills": assessment.get("required_skills", []),
-            "evidence_gaps": assessment.get("evidence_gaps", []),
-            "stage": application.get("stage"),
-        })
-    rows.sort(key=lambda row: (row["rank"] is None, row["rank"] or 0, -(row["score"] or 0)))
-    return rows
-
-
 @router.get("/jobs/{job_id}/shortlist")
 def get_shortlist(job_id: str, db: MongoDatabase, user: HRUser) -> dict:
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return {"job_id": job_id, "limit": job.get("shortlist_limit"), "ran_at": job.get("shortlist_run_at"), "results": _shortlist_rows(db, job_id)}
-
-
-def run_shortlisting(db: MongoDatabase, job: dict, user: dict, limit: int | None, apply: bool, reassess: bool) -> dict:
-    """Assess every application against the job description, rank the eligible ones and persist the result."""
-    from app.services import shortlisting
-
-    job_id = job["_id"]
-    limit = limit or job.get("shortlist_limit") or settings.shortlist_default_limit
-    applications = [a for a in db[APPLICATIONS].find({"job_id": job_id}) if a.get("stage") not in ("hired", "rejected")]
-    if not applications:
-        raise HTTPException(status_code=409, detail="This job has no applications to shortlist yet.")
-    embedder, llm = shortlisting.default_services()
-    assessed = []
-    for application in applications:
-        assessment = application.get("assessment")
-        if reassess or not assessment or assessment.get("version") != shortlisting.VERSION:
-            candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
-            assessment = shortlisting.assess_resume_file(job, candidate, application, embedder, llm)
-        assessed.append((application, assessment))
-    rows = shortlisting.rank_and_status(assessed, limit)
-    now = datetime.now(timezone.utc)
-    moved = 0
-    for row in rows:
-        application = row["application"]
-        update = {
-            "assessment": row["assessment"], **screening.summary_fields(row["assessment"]),
-            "shortlist_status": row["status"], "shortlist_rank": row["rank"],
-            "shortlist_assessed_at": now, "updated_at": now,
-        }
-        if apply and row["status"] == "shortlisted" and application.get("stage") == "needs_review":
-            update.update(stage="screening", pipeline_status="Shortlisted from resume screening")
-            moved += 1
-            db[AUDIT_LOGS].insert_one({
-                "event": "application_shortlisted_from_resume", "application_id": application["_id"], "job_id": job_id,
-                "rank": row["rank"], "score": row["assessment"]["overall"], "user_id": user["_id"], "created_at": now,
-            })
-        # The summary and questions described the old assessment: the background job writes new ones.
-        db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": update, "$unset": {"screening": ""}})
-    db[JOBS].update_one({"_id": job_id}, {"$set": {"shortlist_limit": limit, "shortlist_run_at": now}})
-    counts: dict[str, int] = {}
-    for row in rows:
-        counts[row["status"]] = counts.get(row["status"], 0) + 1
-    return {
-        "job_id": job_id, "limit": limit, "ran_at": now, "counts": counts, "moved_to_screening": moved,
-        "semantic_used": any(row["assessment"].get("semantic_used") for row in rows),
-        "llm_used": any(row["assessment"].get("llm_used") for row in rows),
-        "results": _shortlist_rows(db, job_id),
-    }
+    return {"job_id": job_id, "limit": job.get("shortlist_limit"), "ran_at": job.get("shortlist_run_at"), "results": shortlist_runs.shortlist_rows(db, job_id)}
 
 
 @router.get("/jobs/{job_id}/screening")
@@ -557,12 +492,18 @@ def accept_screening(job_id: str, data: ScreeningAccept, db: MongoDatabase, user
     return screening.accept(db, user, job_id, data.application_ids, data.expected)
 
 
-@router.post("/jobs/{job_id}/shortlist")
+@router.post("/jobs/{job_id}/shortlist", status_code=status.HTTP_202_ACCEPTED)
 def run_shortlist(job_id: str, data: ShortlistRequest, db: MongoDatabase, user: HRUser) -> dict:
+    """Start ranking the job's applications in the background; returns the run (poll it, or wait for the notification)."""
     job = db[JOBS].find_one({"_id": job_id})
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return run_shortlisting(db, job, user, data.limit, data.apply, data.reassess)
+    return shortlist_runs.start(db, user, job, data.limit, data.apply, data.reassess)
+
+
+@router.get("/shortlist-runs/{run_id}")
+def get_shortlist_run(run_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    return shortlist_runs.get(db, run_id)
 
 
 def _delete_application_data(db: MongoDatabase, application: dict) -> None:
@@ -590,7 +531,7 @@ def _delete_application_data(db: MongoDatabase, application: dict) -> None:
         logger.warning("Could not remove resume file for deleted application %s", application_id)
     if settings.pinecone_api_key:
         try:
-            PineconeVectorIndex().delete_application_vectors(application_id)
+            vector_index().delete_application_vectors(application_id)
         except Exception:
             logger.warning("Could not remove resume vectors for deleted application %s", application_id)
     db[INTERVIEWS].delete_many({"application_id": application_id})
@@ -733,6 +674,7 @@ def submit_public_application(
         "candidate_id": candidate_id,
         "job_id": job["_id"],
         "stage": "needs_review",
+        "source": "careers_page",  # the job's public application link (hiring analytics)
         "parsed_resume": parsed,
         "resume_path": stored_path,
         "resume_filename": Path(resume.filename or "resume").name,
@@ -836,6 +778,36 @@ def list_applications(
     )
 
 
+@router.get("/pipeline/waiting")
+def pipeline_waiting(db: MongoDatabase, user: HRUser) -> dict:
+    """What the pipeline prepared that waits for HR: plans to confirm, emails to approve, decisions to make."""
+    return pipeline_triggers.waiting_for_hr(db)
+
+
+@router.get("/analytics")
+def hiring_analytics(
+    db: MongoDatabase,
+    user: HRUser,
+    job_id: str | None = Query(default=None, max_length=64),
+    date_from: str | None = Query(default=None, max_length=10),
+    date_to: str | None = Query(default=None, max_length=10),
+) -> dict:
+    """Hiring funnel for applications received in a date range (IST days; default the last 90 days)."""
+    return recruitment_analytics.funnel(db, job_id=job_id, date_from=date_from, date_to=date_to)
+
+
+@router.post("/public/application-status")
+def application_status_by_link(data: OfferToken, db: MongoDatabase) -> dict:
+    """The candidate's status page. The one-time token is in the body, so it stays out of access logs."""
+    return application_status.public_view(db, data.token)
+
+
+@router.post("/applications/{application_id}/status-link")
+def send_status_link(application_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    """Email the candidate a new status link (the old one stops working); the link is returned once to copy."""
+    return application_status.send_link(db, application_id, user)
+
+
 @router.get("/dashboard/summary")
 def dashboard_summary(db: MongoDatabase, user: HRUser) -> dict:
     stages = list(db[APPLICATIONS].aggregate([{"$group": {"_id": "$stage", "count": {"$sum": 1}}}]))
@@ -884,6 +856,12 @@ def list_job_applications(
         [("ats_score", -1), ("applied_at", -1)] if minimum_score is not None else [("applied_at", -1)]
     )
     return [read_application(db, application) for application in applications]
+
+
+@router.get("/applications/{application_id}/decision-summary")
+def get_decision_summary(application_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    """Screening, every round's outcome and feedback, and where the candidate stands."""
+    return hiring_decision.summary(db, application_id)
 
 
 @router.get("/applications/{application_id}/match-details", response_model=ApplicationRead)
@@ -977,8 +955,7 @@ def semantic_search(
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     try:
-        embedding = OpenAIEmbeddingClient().embed([data.query])[0]
-        matches = PineconeVectorIndex().query(embedding, job_id=job_id, top_k=data.limit * 3)
+        matches = search_resumes(db, job_id, data.query, data.limit * 3)
     except MatchingNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except Exception as exc:
@@ -986,13 +963,16 @@ def semantic_search(
         raise HTTPException(status_code=502, detail="Semantic search is temporarily unavailable.")
     results = []
     seen = set()
+    wanted = list({m["metadata"].get("application_id") for m in matches if m["metadata"].get("application_id")})
+    applications = {a["_id"]: a for a in db[APPLICATIONS].find({"_id": {"$in": wanted}, "job_id": job_id})}
+    candidates = {c["_id"]: c for c in db[CANDIDATES].find({"_id": {"$in": [a["candidate_id"] for a in applications.values()]}})}
     for match in matches:
         metadata = match["metadata"]
         application_id = metadata.get("application_id")
         if not application_id or application_id in seen:
             continue
-        application = db[APPLICATIONS].find_one({"_id": application_id, "job_id": job_id})
-        candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) if application else None
+        application = applications.get(application_id)
+        candidate = candidates.get(application["candidate_id"]) if application else None
         if application is None or candidate is None:
             continue
         seen.add(application_id)
@@ -1015,110 +995,7 @@ def create_email_draft(
     db: MongoDatabase,
     user: HRUser,
 ) -> dict:
-    application = db[APPLICATIONS].find_one({"_id": application_id})
-    if application is None:
-        raise HTTPException(status_code=404, detail="Application not found.")
-    candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]})
-    job = db[JOBS].find_one({"_id": application["job_id"]})
-    if candidate is None or job is None:
-        raise HTTPException(status_code=404, detail="Candidate or job details are unavailable.")
-    if data.email_type == "rejection" and application.get("stage") != "rejected":
-        raise HTTPException(status_code=409, detail="Record the authorized rejection decision before preparing a rejection email.")
-    communication_context_id = None
-    if data.email_type == "shortlist":
-        subject = f"Next steps for {job['title']}"
-        greeting = "We would like to continue the conversation about your application."
-    elif data.email_type == "rejection":
-        subject = f"An update on your {job['title']} application"
-        greeting = "Thank you for taking the time to apply. We will not be moving forward with your application at this time."
-    elif data.email_type == "follow_up":
-        subject = f"Following up on your {job['title']} application"
-        greeting = "We are following up regarding your application."
-    else:
-        interview = db[INTERVIEWS].find_one(
-            {"application_id": application_id, "status": "scheduled", "starts_at": {"$gte": datetime.now(timezone.utc)}},
-            sort=[("starts_at", 1)],
-        )
-        if interview is None:
-            raise HTTPException(status_code=409, detail="Schedule an interview before preparing an invitation.")
-        communication_context_id = interview["_id"]
-        local_start = interview["starts_at"].astimezone(ZoneInfo(interview["timezone"]))
-        local_end = local_start + timedelta(minutes=interview.get("duration_minutes", 60))
-        subject = f"{interview.get('round_name') or 'Interview'} invitation — {job['title']}"
-        greeting = (
-            f"We would like to invite you to a {interview.get('round_name') or 'scheduled'} interview "
-            f"for {job['title']} on {local_start.strftime('%A, %B %d, %Y')} from "
-            f"{local_start.strftime('%I:%M %p')} to {local_end.strftime('%I:%M %p')} "
-            f"({interview['timezone']})."
-        )
-        if interview.get("location"):
-            greeting += f"\nLocation or meeting link: {interview['location']}"
-    body = f"Hello {candidate['name']},\n\n{greeting}\n\n"
-    if data.message.strip():
-        body += f"{data.message.strip()}\n\n"
-    body += f"Regards,\n{job.get('department') or 'The hiring team'}"
-    key = hashlib.sha256(
-        f"{application_id}:{data.email_type}:{communication_context_id or ''}".encode()
-    ).hexdigest()
-    draft = {
-        "_id": new_id(),
-        "application_id": application_id,
-        "candidate_id": candidate["_id"],
-        "job_id": job["_id"],
-        "email_type": data.email_type,
-        "communication_context_id": communication_context_id,
-        "recipient": candidate["email"],
-        "subject": subject,
-        "body": body,
-        "approval_status": "draft",
-        "delivery_status": "not_sent",
-        "provider_message_id": None,
-        "idempotency_key": key,
-        "created_by": user["_id"],
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc),
-    }
-    existing = db["email_logs"].find_one({"idempotency_key": key})
-    if existing:
-        if existing["approval_status"] != "draft" or existing["delivery_status"] != "not_sent":
-            raise HTTPException(status_code=409, detail="An email send attempt already exists for this application and type.")
-        updated = db["email_logs"].update_one(
-            {
-                "_id": existing["_id"],
-                "approval_status": "draft",
-                "delivery_status": "not_sent",
-            },
-            {"$set": {"subject": subject, "body": body, "updated_at": datetime.now(timezone.utc)}},
-        )
-        if updated.matched_count != 1:
-            raise HTTPException(status_code=409, detail="This email draft is already being sent.")
-        draft = db["email_logs"].find_one({"_id": existing["_id"]})
-    else:
-        try:
-            db["email_logs"].insert_one(draft)
-        except DuplicateKeyError:
-            existing = db["email_logs"].find_one({"idempotency_key": key})
-            if not existing or existing["approval_status"] != "draft" or existing["delivery_status"] != "not_sent":
-                raise HTTPException(status_code=409, detail="An email send attempt already exists.")
-            updated = db["email_logs"].update_one(
-                {
-                    "_id": existing["_id"],
-                    "approval_status": "draft",
-                    "delivery_status": "not_sent",
-                },
-                {"$set": {"subject": subject, "body": body, "updated_at": datetime.now(timezone.utc)}},
-            )
-            if updated.matched_count != 1:
-                raise HTTPException(status_code=409, detail="This email draft is already being sent.")
-            draft = db["email_logs"].find_one({"_id": existing["_id"]})
-    db[AUDIT_LOGS].insert_one({
-        "event": "email_draft_saved",
-        "application_id": application_id,
-        "email_log_id": draft["_id"],
-        "user_id": user["_id"],
-        "created_at": datetime.now(timezone.utc),
-    })
-    return {key: value for key, value in draft.items() if key != "created_by"}
+    return email_drafts.save_draft(db, application_id, data.email_type, data.message, user["_id"])
 
 
 @router.get("/applications/{application_id}/email-drafts")
@@ -1393,6 +1270,15 @@ def approve_and_send_email(draft_id: str, db: MongoDatabase, user: HRUser) -> di
     return {"id": draft_id, "approval_status": "approved", "delivery_status": "sent", "sent_at": sent_at}
 
 
+REVIEWABLE_FIELDS = ("phone", "skills", "experience_years", "education")  # also written by resume parsing
+
+
+def _same_value(a, b) -> bool:
+    """Empty values ("", None, []) count as the same, so saving an untouched form marks nothing as edited."""
+    empty = (None, "", [])
+    return (a in empty and b in empty) or a == b
+
+
 @router.patch("/applications/{application_id}", response_model=ApplicationRead)
 def update_application(
     application_id: str,
@@ -1409,8 +1295,14 @@ def update_application(
     candidate_data["phone"] = candidate_data["phone"].strip() if candidate_data["phone"] else None
     candidate_data["skills"] = [skill.strip() for skill in candidate_data["skills"] if skill.strip()]
     candidate_data["updated_at"] = datetime.now(timezone.utc)
+    before = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
+    # Fields HR changed are theirs from now on: re-parsing the resume (re-run matching) never overwrites them.
+    reviewed = [field for field in REVIEWABLE_FIELDS if not _same_value(candidate_data.get(field), before.get(field))]
+    update: dict = {"$set": candidate_data}
+    if reviewed:
+        update["$addToSet"] = {"hr_reviewed_fields": {"$each": reviewed}}
     try:
-        db[CANDIDATES].update_one({"_id": application["candidate_id"]}, {"$set": candidate_data})
+        db[CANDIDATES].update_one({"_id": application["candidate_id"]}, update)
     except DuplicateKeyError:
         raise HTTPException(status_code=409, detail="A candidate with this email already exists.")
     previous_stage = application["stage"]
@@ -1435,6 +1327,7 @@ def update_application(
             "created_at": datetime.now(timezone.utc),
         })
     application["stage"] = data.stage
+    pipeline_triggers.on_stage_changed(db, application_id, previous_stage, data.stage, user["_id"])
     candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]})
     job = db[JOBS].find_one({"_id": application["job_id"]})
     return application_response(application, candidate, job)

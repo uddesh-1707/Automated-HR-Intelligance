@@ -28,7 +28,9 @@ from app.schemas import (
     ProgressionOverrideRequest,
 )
 from app.services.google_calendar import CalendarNotConfigured, CalendarUnavailable, GoogleCalendar
-from app.services.semantic_resolver import semantic_scores
+from app.services.attendance import IST
+from app.services.leave import approved_leave_dates
+from app.services.semantic_resolver import semantic_scores, thresholds as semantic_thresholds
 from app.services.interview_notifications import notify_interview, summarize as summarize_notifications
 from app.services.pipeline import set_pipeline_status
 from app.services.evaluation_links import revoke_tokens
@@ -165,9 +167,10 @@ def _semantic_job_candidates(jobs: list[dict], prompt: str) -> tuple[dict | None
     ranked = sorted(zip(scores, jobs), key=lambda item: item[0], reverse=True)
     if not ranked:
         return None
-    if ranked[0][0] >= SEMANTIC_JOB_MIN_SCORE and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= SEMANTIC_JOB_MARGIN):
+    minimum, margin = semantic_thresholds("job")
+    if ranked[0][0] >= minimum and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= margin):
         return ranked[0][1], [ranked[0][1]]
-    return None, [job for score, job in ranked[:3] if score >= SEMANTIC_JOB_MIN_SCORE - 0.1]
+    return None, [job for score, job in ranked[:3] if score >= minimum - 0.1]
 
 
 def _resolve_job_candidates(db: MongoDatabase, prompt: str, job_id: str | None) -> tuple[dict | None, list[dict]]:
@@ -225,10 +228,7 @@ def _resolve_job(db: MongoDatabase, prompt: str, job_id: str | None) -> dict | N
 _SPOKEN = "one|two|three|four|five|six|seven|eight|nine|ten"
 _COUNT_ADJECTIVES = "shortlisted|eligible|selected|qualified|passed|available|remaining"
 ORDINAL_WORDS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6}
-SEMANTIC_ROUND_MIN_SCORE = 0.40
-SEMANTIC_ROUND_MARGIN = 0.04
-SEMANTIC_JOB_MIN_SCORE = 0.45
-SEMANTIC_JOB_MARGIN = 0.06
+# Semantic cut-offs depend on the embedding model: semantic_resolver.THRESHOLDS.
 
 
 def _prompt_round_numbers(prompt: str) -> set[int]:
@@ -354,7 +354,7 @@ def _semantic_round(rounds: list[InterviewRoundConfig], prompt: str) -> Intervie
     for score, round_item in zip(scores, rounds):
         _tokens, numbers = _round_name_parts(round_item.name)
         scored.append((0.0 if numbers and prompt_numbers and not numbers <= prompt_numbers else score, round_item))
-    return _confident(scored, SEMANTIC_ROUND_MIN_SCORE, SEMANTIC_ROUND_MARGIN)
+    return _confident(scored, *semantic_thresholds("round"))
 
 
 REQUEST_COUNT_RE = re.compile(
@@ -654,6 +654,9 @@ def _find_slot(
 
     local_start = window_start.astimezone(zone).date()
     local_end = window_end.astimezone(zone).date()
+    # Interviewers on approved leave (company days, IST) aren't available, whatever their calendar says.
+    leave_days = approved_leave_dates(db, list(round_config.required_interviewers),
+                                      window_start.astimezone(IST).date(), window_end.astimezone(IST).date())
     day = local_start
     while day <= local_end:
         slot_time = datetime.combine(day, time(round_config.working_day_start_hour), tzinfo=zone)
@@ -673,7 +676,9 @@ def _find_slot(
             ):
                 slot_time += timedelta(minutes=round_config.slot_interval_minutes)
                 continue
-            if start_utc >= window_start and end_utc <= window_end:
+            on_leave = bool(leave_days) and (slot_time.astimezone(IST).date().isoformat() in leave_days
+                                             or slot_end.astimezone(IST).date().isoformat() in leave_days)
+            if start_utc >= window_start and end_utc <= window_end and not on_leave:
                 reserved_overlap = any(start_utc < reserved_end and end_utc > reserved_start for reserved_start, reserved_end in reservations)
                 if not reserved_overlap and not _local_conflict(
                     db,
@@ -736,6 +741,11 @@ def _create_plan(db: MongoDatabase, request: InterviewSchedulePlanRequest, user:
     if round_config is None:
         names = ", ".join(item.name for item in sorted(rounds, key=lambda item: item.order))
         return _clarification(f"Which configured interview round should be scheduled for {job['title']}? Configured rounds: {names}.")
+    if request.interviewers:
+        # Interviewers HR chose for this plan replace the round's list for this plan only (stored with it and used at
+        # confirmation); the job's round configuration is not changed.
+        round_config = round_config.model_copy(update={
+            "required_interviewers": list(dict.fromkeys(email.strip().lower() for email in request.interviewers))})
 
     window_start, window_end = _window(request, job.get("timezone", "UTC"))
     explicit_passes: list[str] = []  # instruction wording never substitutes for a recorded outcome
@@ -1294,6 +1304,8 @@ def confirm_scheduling_plan(
             meeting_reset = {"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None}
             if previous_interview:
                 interview.update(meeting_reset)
+                # A new schedule version makes the emails about it new messages, even at a time used before.
+                interview["schedule_version"] = (previous_interview.get("schedule_version") or 0) + 1
             if existing:
                 updated = db[INTERVIEWS].update_one(
                     {"_id": existing["_id"], "status": existing.get("status")},
@@ -1425,6 +1437,9 @@ def get_scheduling_plan(plan_id: str, db: MongoDatabase, user: HRUser) -> dict:
         "job_title": plan["job_title"],
         "round": plan["round"],
         "timezone": plan["timezone"],
+        "window_start": plan.get("window_start"),
+        "window_end": plan.get("window_end"),
+        "automatic": bool(plan.get("automatic")),
         "counts": {
             "eligible": plan["eligible_count"],
             "scheduled": plan["scheduled_count"],

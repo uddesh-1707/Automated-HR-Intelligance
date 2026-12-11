@@ -116,4 +116,22 @@ describe("CandidateDetailPage email lifecycle", () => {
     ));
     expect(await screen.findByText("Email draft saved.")).toBeInTheDocument();
   });
+
+  it("sends the candidate a new status link and shows it once", async () => {
+    const base = mocks.apiRequest.getMockImplementation();
+    mocks.apiRequest.mockImplementation((path, options) => path === "/recruitment/applications/app-1/status-link"
+      ? Promise.resolve({ status_url: "http://localhost:5173/application-status?token=abc", emailed: true, email_status: "sent" })
+      : base(path, options));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(
+      <MemoryRouter initialEntries={["/recruitment/app-1"]}>
+        <Routes><Route path="/recruitment/:applicationId" element={<CandidateDetailPage />} /></Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Send status link" }));
+    expect(await screen.findByLabelText("Status link")).toHaveTextContent("application-status?token=abc");
+    expect(mocks.apiRequest).toHaveBeenCalledWith("/recruitment/applications/app-1/status-link", { method: "POST" });
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("taylor@example.com"));
+    expect(screen.getByText("taylor@example.com", { selector: "b" })).toBeInTheDocument();
+  });
 });

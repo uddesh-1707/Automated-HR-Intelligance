@@ -15,7 +15,8 @@ from app.services.agent.base import HR_ROLES
 from app.services.agent.turn import Turn
 from app.services.attendance import IST, today_ist
 
-REASON_SPLIT = re.compile(r"\b(?:because(?:\s+of)?\b|due\s+to\b|(?:reason|note)\s*:|as\b)\s*", re.I)
+# "as" starts a reason ("cancel it as I am unwell"), but not in "mark it as done" or "mark Asha as hired".
+REASON_SPLIT = re.compile(r"\b(?:because(?:\s+of)?\b|due\s+to\b|(?:reason|note)\s*:|as\b(?!\s+(?:done|complete[d]?|finished|hired)\b))\s*", re.I)
 
 
 def split_reason(message: str) -> tuple[str, str | None]:
@@ -123,10 +124,12 @@ def help_text(user: dict) -> str:
         return (leave + "headcount, find people in the directory and your unread notifications. "
                 + ("Reporting managers approve leave first; you handle escalations and overrides. " if user.get("role") != "recruiter" else "")
                 + "For recruitment I can list jobs, "
-                "summarize hiring, find candidates, shortlist, prepare interview schedules and change a candidate's stage. "
+                "summarize hiring, find candidates, shortlist, prepare interview schedules, prepare and send offers, confirm "
+                "hires and change a candidate's stage. I can also show onboarding checklists and what a new joiner still has to submit. "
                 "You confirm each change.")
     return ("I can help with your leave (balances, requests, applying or cancelling), attendance (today, this month, "
-            "check in or out), payslips, documents and notifications. Managers can review their team's leave. "
+            "check in or out), payslips, documents, your onboarding checklist and notifications. Managers can review their "
+            "team's leave and their new joiners' onboarding tasks. "
             "Try \"How many leaves do I have?\" or \"Apply CL tomorrow because of a family function\". "
             "Anything that changes a record waits for you to press Confirm.")
 
@@ -282,7 +285,8 @@ STAGE_WORDS = [
     ("hired", r"hired?"), ("rejected", r"reject\w*"), ("interview", r"interview(?:ing)?(?: stage)?"),
 ]
 CANDIDATE_NOUN = r"(?:candidates?|applicants?|applications?|resumes?|cvs?|profiles?)"
-RECRUITMENT_HELP = ("For recruitment I can list jobs, give a hiring summary, find candidates and applications, show interview "
+RECRUITMENT_HELP = ("For recruitment I can list jobs, give a hiring summary or the hiring funnel (conversion, time to hire, "
+                    "offer acceptance, sources), find candidates and applications, show interview "
                     "outcomes, prepare interview schedules, shortlist applicants, move a candidate to another stage and create draft "
                     "job postings. Changes wait for you to press Confirm. Try \"hiring summary\" or \"shortlist candidates for Backend Engineer\".")
 EMAIL_HELP = ("I can draft candidate emails when an AI model is set up for the assistant. Without one, write the email on the "
@@ -298,6 +302,17 @@ def _stage(text: str, after_to: bool = False) -> str | None:
         if re.search(rf"\b(?:{pattern})\b", text, re.I):
             return stage
     return None
+
+
+# "reject Prathmesh Bavge": a candidate named without an application ref. The name is checked against candidates
+# before anything uses it, so "reject the rest" or a leave request never turns into a candidate search.
+CANDIDATE_REJECT = re.compile(r"^\s*(?:please\s+)?(?:reject|decline)\s+(?:the\s+)?(?:(?:candidate|applicant)\s+)?"
+                              r"(?P<name>[^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_][^\W\d_.'-]*){0,5})\s*[.!]?\s*$", re.I)
+
+
+def rejected_candidate_name(head: str) -> str | None:
+    match = CANDIDATE_REJECT.match(head)
+    return match.group("name").strip() if match else None
 
 
 def _applications_text(results: list[dict]) -> str:
@@ -451,15 +466,279 @@ def _screening_text(result: dict) -> str:
     return text
 
 
+_JOB_NOUN = r"(?:job|posting|role|position|opening|vacancy)"
+CREATE_JOB = re.compile(rf"\b(?:create|add|open|draft|post)\s+(?:a|an|another)\b.{{0,25}}\b{_JOB_NOUN}\b|\bnew\s+(?:\w+\s+)?{_JOB_NOUN}\b|"
+                        rf"\b(?:create|add|post)\s+{_JOB_NOUN}\b")
+PUBLISH_JOB = re.compile(r"\bpublish\s+(?:the\s+)?(?:job\s+(?:posting\s+)?(?:for\s+)?|posting\s+(?:for\s+)?)?(?P<job>.+?)"
+                         r"(?=\s+(?:with|at|and|using|so|now)\b|\s*\d+(?:\.\d+)?\s*%|[.!]?\s*$)", re.I)
+PERCENT = re.compile(r"(\d{2,3}(?:\.\d+)?)\s*%")
+THIS_JOB = re.compile(r"^(?:it|this|that|this one|that one|the job|this job|that job|the posting|the draft|this draft)$", re.I)
+
+
+def _drafted_job(turn: Turn) -> str | None:
+    """The job drafted most recently in this chat: "publish it" right after drafting means that one."""
+    from app.models import AGENT_ACTIONS
+    action = turn.db[AGENT_ACTIONS].find_one(
+        {"conversation_id": turn.conversation_id, "user_id": turn.user["_id"], "tool": "create_job_draft",
+         "status": {"$in": ["executed", "proposed"]}}, {"args.title": 1}, sort=[("created_at", -1)])
+    return ((action or {}).get("args") or {}).get("title")
+
+
+def _publish_reply(turn: Turn, head: str) -> str:
+    match = PUBLISH_JOB.search(head)
+    job = (match.group("job").strip(" .,!") if match else "")
+    if not job or THIS_JOB.match(job):
+        job = _drafted_job(turn) or ""
+    if not job:
+        return "Which job should I publish? Say \"publish <job title>\", for example \"publish DevOps Engineer with 60% matching\"."
+    percent = PERCENT.search(head)
+    args = {"job": job, **({"auto_screen_min_match": float(percent.group(1))} if percent else {})}
+    return proposal_reply(turn.propose("publish_job", args))
+
+
+SETUP_ROUNDS = re.compile(
+    r"\b(?:set\s*up|setup|configure|create|add|define|plan|design|make)\b.{0,60}\b(?:interview\s+)?rounds?\b|"
+    r"\b(?:set\s*up|setup|configure)\s+(?:the\s+|an?\s+)?interviews?\b|"
+    r"\binterview\s+(?:process|pipeline|panel|rounds)\s+for\b", re.I)
+OUTCOMES = [("failed", re.compile(r"\b(?:failed|fails|did(?:n't| not) (?:pass|clear)|not (?:passed|cleared))\b")),
+            ("on_hold", re.compile(r"\bon hold\b")),
+            ("passed", re.compile(r"\b(?:passed|passes|cleared|clears)\b"))]
+# Wording that schedules interviews rather than defining rounds ("arrange interviews", "create a schedule").
+SCHEDULING = re.compile(r"\b(?:re)?schedul\w*\b|\bbook\b|\b(?:arrange|organi[sz]e|plan)\b.{0,40}\binterviews?\b", re.I)  # includes everything SCHEDULE_VERB matches
+# Asking about outcomes ("show candidates who passed"), not reporting one.
+LISTING = re.compile(r"^\s*(?:show|list|display|view|see|find|get|give|tell)\b|\b(?:who|which|candidates|applicants|everyone|anyone)\b", re.I)
+INTERVIEW_WORD = re.compile(r"\b(?:interview|round|technical|tech|hr|coding|final|screen)\b")
+
+
+def _outcome(lower: str) -> str | None:
+    if not INTERVIEW_WORD.search(lower):
+        return None
+    return next((name for name, pattern in OUTCOMES if pattern.search(lower)), None)
+
+
+def _job_without_rounds(turn: Turn, message: str) -> dict | None:
+    from app.api.v1.interview_workflow import _resolve_job_candidates
+    job, _ = _resolve_job_candidates(turn.db, message, None)
+    return job if job is not None and not job.get("interview_rounds") and turn.can("set_interview_rounds") else None
+
+
+def _rounds_reply(turn: Turn, message: str, schedule: bool, job: dict | None = None) -> str:
+    from app.api.v1.interview_workflow import _resolve_job_candidates
+    from app.services.agent.interview_setup import parse_rounds
+    if job is None:
+        job, matches = _resolve_job_candidates(turn.db, message, None)
+        if job is None:
+            titles = ", ".join(j["title"] for j in matches[:5]) if matches else ""
+            return "Which job are the interviews for?" + (f" For example: {titles}." if titles else "")
+    rounds = parse_rounds(message, job["title"])
+    proposal = turn.propose("set_interview_rounds", {"job": job["_id"], "rounds": rounds, "schedule_after": schedule})
+    args = proposal["args"]
+    asked = [name for name in ("people", "time") if name in turn.consulted]
+    intro = (f"{job['title']} has no interview rounds yet, so let's set them up first. " if schedule and not job.get("interview_rounds")
+             else "")
+    if asked:
+        intro += ("I asked People who could interview" + (" and Leave and attendance who is away in the next two weeks" if "time" in asked else "")
+                  + ". ")
+    notes = " ".join(args.get("notes") or [])
+    after = " Accept saves them and prepares the schedule." if schedule else " Accept saves them."
+    return f"{intro}{proposal['summary']}{(' ' + notes) if notes else ''}\nReview the rounds on the card: Edit to change them.{after}"
+
+
+DECISION = re.compile(r"\bready for (?:an? |the )?offer\b|\boffer decision\b|\bdecision summary\b|"
+                      r"\bhow did\b.+\bdo\b|\bwhere does\b.+\bstand\b", re.I)
+DECISION_NAME = re.compile(r"(?:\bsummary (?:for|of)|\bhow did|\bwhere does|^\s*(?:is|was|has))\s+"
+                           r"(?P<name>[A-Za-z][\w.'-]*(?:\s+(?!ready\b|do\b|stand\b|in\b|for\b|now\b)[A-Za-z][\w.'-]*){0,3})", re.I)
+VERDICT_TEXT = {"ready_for_offer": "passed every round and is ready for an offer decision", "not_selected": "was not selected in a round",
+                "on_hold": "is on hold after a round", "awaiting_feedback": "is waiting for interview feedback",
+                "scheduled": "has the next interview booked", "in_progress": "is between rounds",
+                "not_started": "hasn't been interviewed yet", "no_rounds": "is applying to a job with no interview rounds yet",
+                "offer": "is at the offer stage", "hired": "is hired", "rejected": "was rejected"}
+
+
+def decision_candidate_name(head: str) -> str | None:
+    """The person a decision question is about ("is Asha ready for an offer", "where does Asha stand")."""
+    if not DECISION.search(head):
+        return None
+    match = DECISION_NAME.search(head)
+    return match.group("name").strip() if match else None
+
+
+def _decision_reply(turn: Turn, head: str) -> str:
+    ref = APPLICATION_ID.search(head)
+    name = ref.group(0) if ref else decision_candidate_name(head)
+    if not name:
+        return "Which candidate? For example \"is Asha Patil ready for an offer?\""
+    result = turn.read("candidate_decision", {"candidate": name})
+    if result.get("matches"):
+        return f"{result['question']}\n{_applications_text(result['matches'])}"
+    lines = []
+    for row in result["rounds"]:
+        rated = f" (rating {row['rating']}/5)" if row.get("rating") is not None else ""
+        lines.append(f"- {row['name']}: {(row['outcome'] or row['status']).replace('_', ' ')}{rated}")
+    rounds = "\n".join(lines)
+    rating = f", average rating {result['average_rating']}/5" if result.get("average_rating") is not None else ""
+    return (f"{result['candidate_name']} ({result['job_title']}) {VERDICT_TEXT.get(result['verdict'], result['verdict'])}: "
+            f"{result['rounds_passed']} of {result['rounds_total']} rounds passed{rating}.\n{rounds}\nNext: {result['next_step']}").strip()
+
+
+OFFER_SEND = re.compile(r"\b(?:send|resend|e-?mail)\b.{0,40}\boffer\b", re.I)
+OFFER_PREPARE = re.compile(r"\b(?:prepare|draft|create|make|start|extend|raise)\b.{0,40}\boffer\b", re.I)
+OFFER_STATUS = re.compile(r"\boffer status\b|\bstatus of\b.{0,30}\boffer\b|"
+                          r"\b(?:has|did)\b.+\b(?:accept|decline|answer|respond|reply|replied|sign)\w*\b.{0,25}\boffer\b", re.I)
+OFFER_NAME = re.compile(r"\b(?:to|for|of)\s+(?P<name>[^\W\d_][\w.'-]*(?:\s+(?!on\b|with\b|joining\b|from\b|by\b|starting\b|as\b)"
+                        r"[^\W\d_][\w.'-]*){0,3})", re.I)
+OFFER_SUBJECT = re.compile(r"^\s*(?:has|did)\s+(?P<name>[^\W\d_][\w.'-]*(?:\s+(?!accept|decline|answer|respond|reply|replied|sign)"
+                           r"[^\W\d_][\w.'-]*){0,3})", re.I)
+
+
+def offer_candidate_name(head: str) -> str | None:
+    """The candidate an offer request names: "send the offer to Asha", "has Asha accepted the offer"."""
+    if not (OFFER_SEND.search(head) or OFFER_PREPARE.search(head) or OFFER_STATUS.search(head)):
+        return None
+    match = OFFER_SUBJECT.search(head) or OFFER_NAME.search(head.split("offer", 1)[-1]) or OFFER_NAME.search(head)
+    name = match.group("name").strip() if match else None
+    return None if name and name.lower() in ("the", "an", "a", "her", "him", "them", "this", "that") else name
+
+
+def _offer_reply(turn: Turn, head: str) -> str | None:
+    ref = APPLICATION_ID.search(head)
+    name = ref.group(0) if ref else offer_candidate_name(head)
+    if OFFER_STATUS.search(head) and not OFFER_SEND.search(head) and not OFFER_PREPARE.search(head):
+        if not name:
+            return "Whose offer? For example \"offer status for Asha Patil\"."
+        result = turn.read("offer_status", {"candidate": name})
+        if result.get("matches"):
+            return f"{result['question']}\n{_applications_text(result['matches'])}"
+        offer = result.get("offer")
+        if not offer:
+            return f"{result['candidate']} has no offer yet. Next: {result['next_step']}"
+        deadline = ""
+        if offer["status"] == "sent" and offer.get("expires_at"):
+            deadline = f", open until {_ist_day(offer['expires_at'])}"
+        viewed = " The candidate has opened it." if offer["status"] == "sent" and offer.get("candidate_viewed") else ""
+        return (f"{result['candidate']}: offer {offer['code']} (version {offer['version']}) is {offer['status_text'].lower()}{deadline}."
+                f"{viewed} Next: {result['next_step']}")
+    if not name:
+        return "Which candidate? For example \"prepare an offer for Asha Patil\"."
+    if OFFER_SEND.search(head):
+        return proposal_reply(turn.propose("send_offer", {"candidate": name}))
+    args: dict = {"candidate": name}
+    dates = parse_dates(head, today_ist())
+    if dates:
+        args["joining_date"] = dates[0].isoformat()
+    return proposal_reply(turn.propose("prepare_offer", args))
+
+
+HIRE_WORDS = re.compile(r"\bconfirm\w*\s+(?:the\s+)?hir(?:e|ing)\b|^\s*(?:please\s+)?hire\b|\bconfirm\b.{1,60}'s\s+hire\b", re.I)
+_HIRE_NAME = r"[^\W\d_][\w.'-]*(?:\s+(?!and\b|as\b|for\b|with\b|from\b|today\b|now\b|please\b)[^\W\d_][\w.'-]*){0,3}"
+HIRE_NAME = re.compile(rf"\bconfirm\w*\s+(?:the\s+)?hir(?:e|ing)\s+(?:of\s+|for\s+)?(?P<a>{_HIRE_NAME})|"
+                       rf"\bconfirm\s+(?P<b>{_HIRE_NAME})'s\s+hire\b|^\s*(?:please\s+)?hire\s+(?P<c>{_HIRE_NAME})", re.I)
+
+
+def _hire_reply(turn: Turn, head: str) -> str:
+    ref = APPLICATION_ID.search(head)
+    found = HIRE_NAME.search(head)
+    name = ref.group(0) if ref else next((g for g in found.groups() if g), None) if found else None
+    if not name:
+        return "Whose hire? For example \"confirm the hire of Asha Patil\" (after they accepted the offer)."
+    return proposal_reply(turn.propose("confirm_hire", {"candidate": name}))
+
+
+def _ist_day(value) -> str:
+    moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return moment.astimezone(IST).strftime("%d %b %Y") if moment.tzinfo else moment.strftime("%d %b %Y")
+
+
+FUNNEL = re.compile(r"\b(?:funnel|conversion(?:\s+rates?)?|time[- ]to[- ](?:hire|fill)|(?:offer\s+)?acceptance\s+rates?|"
+                    r"(?:hiring|recruit\w*)\s+(?:analytics|metrics|stats|statistics|kpis?|numbers)|analytics|drop[- ]?offs?|"
+                    r"sources?\s+of\s+(?:hires?|candidates|applicants|applications)|"
+                    r"where\s+do\s+(?:our\s+|the\s+)?(?:candidates|applicants|applications)\s+come\s+from)\b", re.I)
+FUNNEL_PERIOD = re.compile(r"\b(?:in\s+|for\s+|over\s+)?(?:the\s+)?(?:last|past|previous)\s+(\d{1,3})\s+(days?|weeks?|months?)\b|"
+                           r"\b(?:in\s+|for\s+|over\s+)?(?:the\s+)?(?:last|past|this)\s+(week|month|quarter|year)\b", re.I)
+PERIOD_DAYS = {"day": 1, "week": 7, "month": 30, "quarter": 90, "year": 365}
+
+
+def _funnel_days(head: str) -> tuple[int, str]:
+    match = FUNNEL_PERIOD.search(head)
+    if not match:
+        return 90, head
+    if match.group(1):
+        days = int(match.group(1)) * PERIOD_DAYS[match.group(2).lower().rstrip("s")]
+    else:
+        days = PERIOD_DAYS[match.group(3).lower()]
+    return min(max(days, 7), 730), (head[:match.start()] + head[match.end():]).strip()
+
+
+def _funnel_text(result: dict) -> str:
+    scope = f"for {result['job']['title']}" if result.get("job") else "all jobs"
+    lines = [f"Hiring funnel, applications from {result['date_from']} to {result['date_to']} ({scope}):"]
+    if not result["applications"]:
+        return lines[0] + " no applications in that period."
+    steps = []
+    for stage in result["stages"]:
+        rate = f" ({stage['from_previous']:g}%)" if stage.get("from_previous") is not None else ""
+        steps.append(f"{stage['label']} {stage['count']}{rate}")
+    lines.append("- " + " → ".join(steps) + f". Open: {result['open']}, rejected: {result['rejected']}.")
+    dropped = [f"{d['label'].lower()} {d['rejected']}" for d in result["drop_off"] if d["rejected"]]
+    if dropped:
+        lines.append("- Rejected after: " + ", ".join(dropped) + ".")
+    hire, first = result["time_to_hire"], result["time_to_first_interview"]
+    if hire["count"]:
+        lines.append(f"- Time to hire: median {hire['median_days']:g} days (average {hire['average_days']:g}, {hire['count']} hire(s)).")
+    if first["count"]:
+        lines.append(f"- Time to first interview: median {first['median_days']:g} days.")
+    offers = result["offers"]
+    if offers["sent"]:
+        rate = f"; acceptance rate {offers['acceptance_rate']:g}%" if offers["acceptance_rate"] is not None else ""
+        lines.append(f"- Offers: {offers['sent']} sent, {offers['accepted']} accepted, {offers['declined']} declined, "
+                     f"{offers['expired']} expired, {offers['waiting']} waiting{rate}.")
+    if result["sources"]:
+        lines.append("- Sources: " + ", ".join(f"{s['label']} {s['applications']} ({s['hired']} hired)" for s in result["sources"]) + ".")
+    for job in result.get("jobs", [])[:5]:
+        fill = f", filled in {job['time_to_fill_days']:g} days" if job.get("time_to_fill_days") is not None else ""
+        lines.append(f"- {job['title']}: {job['applications']} applications, {job['interviewed']} interviewed, "
+                     f"{job['hired']} hired{fill}.")
+    return "\n".join(lines)
+
+
+def _funnel_reply(turn: Turn, head: str) -> str:
+    days, rest = _funnel_days(head)
+    title = _job_title(rest)
+    if title and title.lower().strip(" .?") in ("all jobs", "all", "everything", "all roles", "all positions"):
+        title = None
+    return _funnel_text(turn.read("hiring_funnel", {"days": days, **({"job": title} if title else {})}))
+
+
 def _rules_recruitment(turn: Turn, message: str) -> str:
     head = split_reason(message)[0].strip()
     lower = head.lower()
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
-    if SCHEDULE_VERB.search(head) and not QUESTION_START.match(head):
+    if FUNNEL.search(head):
+        return _funnel_reply(turn, head)
+    if HIRE_WORDS.search(head):
+        return _hire_reply(turn, head)
+    if (OFFER_SEND.search(head) or OFFER_PREPARE.search(head) or OFFER_STATUS.search(head)) and not DECISION.search(head):
+        return _offer_reply(turn, head)
+    if DECISION.search(head):
+        return _decision_reply(turn, head)
+    scheduling = bool(SCHEDULING.search(head))
+    if SETUP_ROUNDS.search(head) and not QUESTION_START.match(head) and not scheduling:
+        return _rounds_reply(turn, message, schedule=False)
+    outcome = _outcome(lower)
+    if outcome and not scheduling and not QUESTION_START.match(head) and not LISTING.search(head) and not application:
+        proposal = turn.propose("record_interview_outcome", {"candidate": head[:200], "outcome": outcome,
+                                                             **({"notes": split_reason(message)[1][:2000]} if split_reason(message)[1] else {})})
+        return proposal_reply(proposal)
+    if scheduling and not QUESTION_START.match(head):
+        job = _job_without_rounds(turn, message)
+        if job is not None:  # nothing to schedule yet: set the rounds up first, and prepare the schedule on Accept
+            return _rounds_reply(turn, message, schedule=True, job=job)
         result = turn.read("prepare_interview_schedule", {"instruction": message.strip()[:1000]})
         return recruitment_agent._schedule_answer(result)
+    if re.search(r"\bpublish\b", lower) and not QUESTION_START.match(head) and not CREATE_JOB.search(lower):
+        return _publish_reply(turn, head)
     if application and re.search(r"\b(move|mark|set|change|advance|reject|put|promote)\b", lower):
         # "as" also starts a reason ("... as he declined"), so "mark X as offer" loses its stage from the head: read it back.
         after_as = re.search(r"\bas\s+(?:an?\s+|the\s+)?(\w+(?:[\s_-]\w+)?)", message, re.I)
@@ -469,6 +748,18 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
             return "Which stage should it move to: needs review, screening, offer, hired or rejected?"
         proposal = turn.propose("set_application_stage", {"application_id": application.group(0), "stage": stage})
         return f"{proposal['summary']}\nPress Confirm to change the stage."
+    name = None if application else rejected_candidate_name(head)
+    if name:
+        found = [row for row in turn.read("search_applications", {"query": name, "limit": 10}).get("results", [])
+                 if name.lower() in str(row.get("candidate_name") or "").lower()]
+        open_ones = [row for row in found if row.get("stage") != "rejected"]
+        if len(open_ones) == 1:
+            proposal = turn.propose("set_application_stage", {"application_id": open_ones[0]["application_id"], "stage": "rejected"})
+            return f"{proposal['summary']}\nPress Confirm to change the stage."
+        if open_ones:
+            return f"{name} matches several applications. Which one?\n{_applications_text(open_ones)}\nSay \"reject application <ref>\"."
+        if found:
+            return f"{found[0]['candidate_name']}'s application is already rejected."
     if application:
         item = turn.read("application_details", {"application_id": application.group(0)})
         missing = ", ".join(str(m) for m in item.get("missing_criteria", [])[:5]) or "none recorded"
@@ -491,15 +782,16 @@ def _rules_recruitment(turn: Turn, message: str) -> str:
             "move_to_screening": bool(re.search(r"\b(move|advance|promote)\b", lower)),
         })
         return f"{proposal['summary']}\nPress Confirm to run it."
-    job_noun = r"(?:job|posting|role|position|opening|vacancy)"
-    if re.search(rf"\b(?:create|add|open|draft|post)\s+(?:a|an|another)\b.{{0,25}}\b{job_noun}\b|\bnew\s+(?:\w+\s+)?{job_noun}\b|"
-                 rf"\b(?:create|add|post)\s+{job_noun}\b", lower):
+    if CREATE_JOB.search(lower):
         title = _job_title(head)
         title = TITLE_END.split(title, maxsplit=1)[0].strip(" \"'") if title else None
         if not title or len(title) < 2:
             return ("What's the job title? For example \"Create a job for Data Analyst\". You can add details too, such as "
                     "\"with 2-4 years, skills: SQL, Power BI, in the Finance team\"; I'll draft the rest for you to review.")
-        proposal = turn.propose("create_job_draft", {"title": title, **_job_details(message, today_ist())})
+        publish = {"publish": True} if re.search(r"\bpublish", lower) else {}
+        percent = PERCENT.search(head)
+        screen = {"auto_screen_min_match": float(percent.group(1))} if percent and re.search(r"\b(match|screen)", lower) else {}
+        proposal = turn.propose("create_job_draft", {"title": title, **_job_details(message, today_ist()), **publish, **screen})
         return proposal["summary"]  # the supervisor replaces this with the first follow-up question
     if re.search(r"\b(outcomes?|feedback|results?|evaluations?|passed|failed|on hold|cleared)\b", lower):
         outcome = next((value for value, word in (("passed", r"passed|cleared"), ("failed", "failed"), ("on_hold", "on hold"))
@@ -568,6 +860,88 @@ def rules_documents(turn: Turn, message: str, domain: str) -> str:
 
 def rules_recruitment(turn: Turn, message: str, domain: str) -> str:
     return _rules_recruitment(turn, message)
+
+
+ONBOARDING_DONE = re.compile(
+    r"\b(?:mark|tick)\s+(?P<a>.+?)\s+(?:task\s+)?(?:as\s+)?(?:done|complete[d]?|finished)\b|"
+    r"\bi(?:'ve|\s+have)?\s+(?:done|completed|finished|read)\s+(?P<b>.+?)(?:\s+task)?\s*[.!]?$|"
+    r"\b(?P<c>[\w ]{3,60}?)\s+(?:task\s+)?is\s+(?:done|complete|finished)\b", re.I)
+ONBOARDING_MISSING = re.compile(
+    r"\b(?:missing|still|yet|left|pending|remaining|outstanding)\b.{0,40}\b(?:documents?|docs?|submit|upload)\b|"
+    r"\b(?:documents?|docs?)\b.{0,30}\b(?:missing|still|left|remaining|outstanding)\b|"
+    r"\bwhat (?:else )?(?:do i|should i|must i) (?:still )?(?:need to |have to )?(?:submit|upload)\b", re.I)
+ONBOARDING_FOR = re.compile(r"\b(?:for|of)\s+(?P<name>[^\W\d_][\w.'-]*(?:\s+[^\W\d_][\w.'-]*){0,3})\s*[?.!]*\s*$", re.I)
+ONBOARDING_POSSESSIVE = re.compile(r"(?P<name>[^\W\d_][\w.-]*(?:\s+[^\W\d_][\w.-]*){0,3})'s\s+(?:onboarding|checklist|joining|documents?)",
+                                   re.I)
+NOT_A_NAME = re.compile(r"^(?:my\b.*|me|mine|myself|i|onboarding|the new joiners?|new joiners?|everyone|all|this week|today|"
+                        r"the checklist|checklist|joining)$", re.I)
+NAME_LEAD = {"what", "show", "is", "how", "where", "and", "so", "tell", "me", "about", "on", "for", "of", "done", "as", "the",
+             "to", "mark", "in", "at", "check", "see", "get", "status", "complete", "completed", "finished", "tick"}
+_NAME_TAIL = re.compile(r"\s+(?:onboarding|checklist|status|progress|documents?|tasks?)\b.*$", re.I)
+
+
+def _onboarding_name(text: str) -> str | None:
+    found = ONBOARDING_POSSESSIVE.search(text) or ONBOARDING_FOR.search(text)
+    if not found:
+        return None
+    words = _NAME_TAIL.sub("", found.group("name")).split()
+    while words and words[0].casefold() in NAME_LEAD:
+        words.pop(0)
+    name = " ".join(words)
+    return None if not name or NOT_A_NAME.match(name) else name
+
+
+def _due(task: dict) -> str:
+    when = date.fromisoformat(task["due_date"]).strftime("%d %b")
+    return f"due {when}" + (", overdue" if task.get("overdue") else "")
+
+
+def _onboarding_text(result: dict) -> str:
+    if "in_progress" in result:
+        if not result["in_progress"]:
+            return "No onboarding checklist is in progress."
+        rows = [f"- {row['employee_name']}, joining {date.fromisoformat(row['joining_date']).strftime('%d %b %Y')}: "
+                f"{row['progress']} done" + (f", {row['overdue']} overdue" if row["overdue"] else "")
+                + ("" if row["has_account"] else ", no account yet") for row in result["in_progress"]]
+        return f"Onboarding in progress ({result['total_in_progress']}):\n" + "\n".join(rows)
+    if "team" in result:
+        rows = []
+        for item in result["team"]:
+            tasks = "; ".join(f"{t['title']} ({_due(t)})" for t in item["your_tasks"]) or "nothing for you right now"
+            rows.append(f"- {item['employee_name']} ({item['progress']} done). Your tasks: {tasks}")
+        return "Your new joiners:\n" + "\n".join(rows)
+    who = "Your onboarding" if result.get("own") else f"{result['employee_name']}'s onboarding"
+    if result["status"] == "completed":
+        return f"{who} is complete ({result['progress']} tasks)."
+    lines = [f"- {t['title']} ({t['owner']}, {_due(t)})" + (" - you can mark it done" if t["you_can_tick"] else "")
+             for t in result["open_tasks"]]
+    overdue = f", {result['overdue']} overdue" if result["overdue"] else ""
+    return f"{who}: {result['progress']} tasks done{overdue}. Still open:\n" + "\n".join(lines)
+
+
+def rules_onboarding(turn: Turn, message: str, domain: str) -> str:
+    head = split_reason(message)[0].strip()
+    if not turn.user.get("employee_id") and turn.user.get("role") not in HR_ROLES:
+        return NOT_LINKED
+    done = ONBOARDING_DONE.search(head)
+    if done and turn.can("complete_onboarding_task"):
+        task = next(g for g in done.groups() if g)
+        name = _onboarding_name(task) or _onboarding_name(head)
+        task = re.sub(r"\s+(?:for|of)\s+.+$", "", task, flags=re.I)
+        task = re.sub(r"^(?:the|my)\s+|\s+task$", "", task.strip(), flags=re.I).strip()
+        args = {"task": task or head, **({"employee": name} if name else {})}
+        return proposal_reply(turn.propose("complete_onboarding_task", args))
+    name = _onboarding_name(head)
+    args = {"employee": name} if name else {}
+    if ONBOARDING_MISSING.search(head):
+        result = turn.read("missing_documents", args)
+        who = "You" if result["own"] else result["employee_name"]
+        if not result["documents"]:
+            return f"{who} have nothing left to submit." if result["own"] else f"{who} has nothing left to submit."
+        rows = [f"- {d['document']}: {d['state']} ({_due(d)})" for d in result["documents"]]
+        where = "\nUpload them on My documents." if result["own"] else ""
+        return f"Documents {'you' if result['own'] else result['employee_name']} still need to submit:\n" + "\n".join(rows) + where
+    return _onboarding_text(turn.read("onboarding_status", args))
 
 
 def rules_general(turn: Turn, message: str, domain: str) -> str:

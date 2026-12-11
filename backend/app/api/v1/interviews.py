@@ -14,7 +14,7 @@ from app.schemas import InterviewOutcomeUpdate, InterviewPage, InterviewRead, In
 from app.services.google_calendar import CalendarNotConfigured, CalendarUnavailable, GoogleCalendar
 from app.services.pipeline import sync_pipeline_from_interview
 from app.services.evaluation_links import revoke_tokens
-from app.services.interview_notifications import notify_interview
+from app.services.interview_notifications import notify_cancellation, notify_interview
 from app.services.meetings import invalidate_meeting
 
 router = APIRouter()
@@ -49,6 +49,19 @@ def _notify_scheduled(db: Database, interview: dict | None, user_id: str) -> Non
         notify_interview(db, interview=interview, candidate=candidate, job=job, user_id=user_id)
     except Exception:
         logger.exception("Interview notification failed for interview %s", interview.get("_id"))
+
+
+def _notify_cancelled(db: Database, interview: dict | None, user_id: str) -> None:
+    """Tell the candidate and interviewers who were invited. Failures never undo the cancellation."""
+    if not interview:
+        return
+    try:
+        application = db[APPLICATIONS].find_one({"_id": interview["application_id"]})
+        candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]})
+        job = db[JOBS].find_one({"_id": application["job_id"]})
+        notify_cancellation(db, interview=interview, candidate=candidate, job=job, user_id=user_id)
+    except Exception:
+        logger.exception("Cancellation notice failed for interview %s", interview.get("_id"))
 
 
 def _email_status(db: Database, interview_id: str) -> str | None:
@@ -328,6 +341,7 @@ def update_interview(
     meeting_reset = {"meeting_status": None, "meeting_url": None, "meeting_id": None, "meeting_expires_at": None}
     if rescheduled:
         interview.update(meeting_reset)
+        interview["schedule_version"] = (existing.get("schedule_version") or 0) + 1
     db[INTERVIEWS].update_one({"_id": interview_id}, {"$set": interview})
     if data.status == "cancelled" or rescheduled:
         # Saved first: retiring the old meeting and evaluation links only after the change is stored means a failed
@@ -340,6 +354,8 @@ def update_interview(
     sync_pipeline_from_interview(db, db[INTERVIEWS].find_one({"_id": interview_id}), user["_id"])
     if rescheduled and data.round_id:
         _notify_scheduled(db, db[INTERVIEWS].find_one({"_id": interview_id}), user["_id"])
+    if data.status == "cancelled" and existing.get("status") == "scheduled":
+        _notify_cancelled(db, db[INTERVIEWS].find_one({"_id": interview_id}), user["_id"])
     if (
         existing.get("status") != data.status
         or existing.get("outcome", "pending_evaluation") != data.outcome

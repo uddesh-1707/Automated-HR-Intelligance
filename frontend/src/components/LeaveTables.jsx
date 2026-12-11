@@ -1,5 +1,11 @@
-import { formatDate } from "../services/employeeOptions";
 import { formatBalance, formatDayCount, formatLeaveDates, leaveStatusLabel } from "../services/leaveOptions";
+
+// due_at is a UTC instant: show it as the IST day and time it moves on (never the UTC day).
+const IST_DUE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
+
+export function formatDueAt(value) {
+  return IST_DUE.format(new Date(value));
+}
 
 const STEP_TEXT = { waiting: "Not yet", pending: "Waiting", approved: "Approved", rejected: "Rejected", skipped: "Skipped", escalated: "Moved on" };
 
@@ -17,7 +23,7 @@ export function ApprovalTrail({ steps }) {
             {step.on_behalf_of && ` · by ${step.decided_by} for ${step.on_behalf_of}`}
             {!step.on_behalf_of && step.decided_by && ` · ${step.decided_by}`}
             {step.skip_reason && ` · ${step.skip_reason}`}
-            {step.due_at && ` · moves on after ${formatDate(step.due_at)}`}
+            {step.due_at && ` · moves on after ${formatDueAt(step.due_at)} IST`}
           </span>
           {step.note && <small>“{step.note}”</small>}
         </li>

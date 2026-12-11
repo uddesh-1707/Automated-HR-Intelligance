@@ -450,9 +450,14 @@ def test_shortlist_endpoint_ranks_limits_and_reports_unreadable_resumes(client, 
 
     Path(database(client)["applications"].find_one({"_id": broken})["resume_path"]).write_bytes(b"\xff\xfe\x00 damaged")
 
+    # Changed on purpose (2026-12-11): ranking runs in the background, so the request answers 202 with the run; the
+    # results are read from the run and from GET .../shortlist (tests run the worker inline: conftest).
     result = client.post(f"/api/v1/recruitment/jobs/{job_id}/shortlist", headers=admin_headers, json={"limit": 1, "apply": True})
-    assert result.status_code == 200, result.text
-    body = result.json()
+    assert result.status_code == 202, result.text
+    run = client.get(f"/api/v1/recruitment/shortlist-runs/{result.json()['id']}", headers=admin_headers).json()
+    assert run["status"] == "done" and run["applications"] == 4
+    body = {**client.get(f"/api/v1/recruitment/jobs/{job_id}/shortlist", headers=admin_headers).json(),
+            "moved_to_screening": run["summary"]["moved_to_screening"]}
     by_id = {row["application_id"]: row for row in body["results"]}
     assert by_id[strong]["status"] == "shortlisted" and by_id[strong]["rank"] == 1
     assert by_id[ok]["status"] == "eligible" and by_id[ok]["rank"] == 2  # eligible, beyond the configured limit
@@ -506,3 +511,28 @@ def test_chat_asks_which_job_when_the_request_matches_several(client, admin_head
     assert result["status"] == "clarification_required"
     assert {job["title"] for job in result["matching_jobs"]} == {"Backend Developer", "Frontend Developer"}
     assert "Which job" in reply["message"]
+
+
+def test_a_rate_limited_llm_call_waits_and_tries_again(monkeypatch):
+    # Agents working together make several calls in a row; Groq's free tier answers some with 429 for a minute.
+    import httpx
+    from openai import RateLimitError
+    from app.services.llm import LLMProviderError, openai_provider
+
+    waits = []
+    monkeypatch.setattr(openai_provider, "_sleep", waits.append)
+    client = openai_provider.OpenAICompatibleClient(api_key="k", model="m", base_url=None, temperature=0, max_tokens=64, timeout=5)
+    limited = RateLimitError("slow down", response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+    answer = type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": "hi", "tool_calls": None})()})()]})()
+    replies = [limited, limited, answer]
+
+    def create(**_kwargs):
+        item = replies.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+    monkeypatch.setattr(client.client.chat.completions, "create", create)
+    assert client.chat([{"role": "user", "content": "x"}]).content == "hi" and waits == [3, 6]
+    replies[:] = [limited] * 4
+    with pytest.raises(LLMProviderError, match="busy"):
+        client.chat([{"role": "user", "content": "x"}])

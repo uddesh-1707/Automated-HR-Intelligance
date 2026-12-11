@@ -17,7 +17,7 @@ LEAVE_HR = LEAVE_MANAGERS  # everyone's leave: HR managers and administrators, n
 # overrides). Whether this person may decide this request is checked by the leave service.
 LEAVE_DECIDERS = frozenset({"admin", "hr_manager", "employee"})
 
-Domain = Literal["leave", "attendance", "people", "documents", "payroll", "notifications", "recruitment"]
+Domain = Literal["leave", "attendance", "people", "documents", "payroll", "notifications", "recruitment", "onboarding"]
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,12 @@ class Tool:
     # Write tools whose proposal the person may change before confirming (a job draft): (db, user, before, after) ->
     # the args to store. Only tools with this hook are editable; the guard and prepare do not run again on an edit.
     edit: Callable[[Database, dict, Any, Any], Any] | None = None
+    # Write tools that ask other specialists before the proposal is stored (interview rounds: People for interviewers,
+    # Time for leave): (turn, args) -> args. Runs after the guard, before ``prepare``; see agent/collaboration.py.
+    collaborate: Callable[[Any, Any], Any] | None = None
+    # Tools for everyone that act on the person's own employee record when they are an employee (their onboarding):
+    # an employee account not linked to a record doesn't get them, like the employee-only tools.
+    self_service: bool = False
 
     @property
     def editable(self) -> bool:
@@ -50,6 +56,8 @@ class Tool:
         if user.get("role") not in self.roles:
             return False
         # Self-service tools need the account to be linked to an employee record.
+        if user.get("role") in EMPLOYEE and self.self_service and not user.get("employee_id"):
+            return False
         return not (self.roles <= EMPLOYEE and not user.get("employee_id"))
 
     def schema(self) -> dict:

@@ -678,3 +678,40 @@ def test_an_expired_meeting_link_is_hidden_before_the_scheduler_retires_it():
     assert interview_routes._meeting_link_live(naive_expired) is False
     assert interview_routes._meeting_link_live({"meeting_status": "created"}) is True
     assert interview_routes._meeting_link_live({"meeting_status": "expired"}) is False
+
+
+def test_a_plan_can_use_chosen_interviewers_and_skips_days_they_are_on_leave(client, admin_headers, monkeypatch):
+    # Asked for by the user ("schedule Ravi's interview with someone from engineering who isn't on leave next week"):
+    # interviewers chosen for one plan replace the round's list for that plan only, and their leave days get no slot.
+    from app.core.database import get_database
+    fake_calendar = AvailableCalendar()
+    monkeypatch.setattr(interview_workflow, "GoogleCalendar", lambda: fake_calendar)
+    db = next(client.app.dependency_overrides[get_database]())
+    job_id = create_job(client, admin_headers)
+    configure_rounds(client, admin_headers, job_id)
+    create_application(client, job_id, "pallavi@example.com", "Pallavi Ranamale")
+    employee = client.post("/api/v1/employees", headers=admin_headers,
+                           json={"full_name": "Dev Patel", "email": "dev@example.com", "date_of_joining": "2025-06-01"}).json()
+    first = datetime.now(timezone.utc).date() + timedelta(days=3)
+    while first.weekday() >= 4:  # a Monday-Thursday, so the next day is a working day too
+        first += timedelta(days=1)
+    second = first + timedelta(days=1)
+    db["leave_requests"].insert_one({"_id": "leave-dev", "employee_id": employee["id"], "status": "approved",
+                                     "start_date": first.isoformat(), "end_date": first.isoformat(),
+                                     "covered": [{"date": first.isoformat(), "portion": 1.0}]})
+    response = client.post("/api/v1/interviews/scheduling-plans", headers=admin_headers, json={
+        "job_id": job_id, "round_id": "technical-1", "instruction": "Schedule the selected round",
+        "interviewers": ["Dev@Example.com"], "window_start_date": first.isoformat(), "window_end_date": second.isoformat()})
+    assert response.status_code == 201, response.text
+    plan = response.json()
+    assert plan["round"]["required_interviewers"] == ["dev@example.com"]
+    starts = [datetime.fromisoformat(item["starts_at"]) for item in plan["items"] if item.get("starts_at")]
+    assert starts and all(start.date() == second for start in starts)  # never on Dev's leave day
+    # The job's own round configuration is unchanged.
+    rounds = db["jobs"].find_one({"_id": job_id})["interview_rounds"]
+    assert rounds[0]["required_interviewers"] == ["interviewer@example.com"]
+    # Confirming books the chosen interviewer.
+    confirmed = client.post(f"/api/v1/interviews/scheduling-plans/{plan['plan_id']}/confirm", headers=admin_headers)
+    assert confirmed.status_code == 200, confirmed.text
+    booked = db["interviews"].find_one({"application_id": plan["items"][0]["application_id"]})
+    assert booked["interviewer_emails"] == ["dev@example.com"]

@@ -92,3 +92,6 @@ def sync_pipeline_from_interview(db: Database, interview: dict | None, user_id: 
             user_id=user_id,
             move_to_interview_stage=interview.get("status") == "scheduled",
         )
+    from app.services import pipeline_triggers  # the next step after a Passed or Failed outcome
+
+    pipeline_triggers.on_interview_outcome(db, interview, user_id)

@@ -26,7 +26,7 @@ def get_current_user(
     if user.get("disabled"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This account has been deactivated")
     if not session_is_current(payload, user):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Your password was changed. Sign in again.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Your session has ended (your password or access changed). Sign in again.")
     return user
 
 

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import AgentChat, { AssistantText } from "./AgentChat";
+import AgentChat, { AssistantText, specialistLabel } from "./AgentChat";
 
 const mocks = vi.hoisted(() => ({ apiRequest: vi.fn() }));
 
@@ -109,6 +109,19 @@ describe("AgentChat", () => {
     expect(mocks.apiRequest).toHaveBeenLastCalledWith("/agent/chat", { method: "POST", body: { message: "hello again", conversation_id: "c-9" } });
   });
 
+  it("labels a reply answered by several specialists and the ones they asked", async () => {
+    expect(specialistLabel("recruitment+time", ["people"])).toBe("Recruitment + Leave and attendance · asked People");
+    expect(specialistLabel("payroll")).toBe("Payroll");
+    mocks.apiRequest.mockResolvedValueOnce({
+      conversation_id: "c-20", reply: "**Recruitment:** Press Confirm.\n\n**Leave and attendance:** Nobody is away.",
+      domain: "leave", specialist: "recruitment+time", specialists: ["recruitment", "time"], consulted: ["people"],
+      mode: "llm", actions: [], plans: [], tool_calls: []
+    });
+    render(<AgentChat isHr />);
+    ask("reject Ravi and who is on leave today");
+    expect(await screen.findByText("Recruitment + Leave and attendance · asked People")).toBeTruthy();
+  });
+
   it("names the specialist and books a scheduling plan only after HR confirms it", async () => {
     const plan = {
       plan_id: "plan-1", status: "awaiting_confirmation", job_title: "Workflow Engineer",
@@ -131,6 +144,55 @@ describe("AgentChat", () => {
     await waitFor(() => expect(screen.getByText(/Pallavi Ranamale: scheduled/)).toBeTruthy());
     expect(mocks.apiRequest).toHaveBeenLastCalledWith("/interviews/scheduling-plans/plan-1/confirm", { method: "POST" });
     expect(screen.queryByRole("button", { name: "Confirm plan and book" })).toBeNull();
+  });
+
+  it("shows interview rounds the assistant set up, saves edits and shows the prepared schedule after Accept", async () => {
+    const rounds = {
+      id: "act-20", tool: "set_interview_rounds", domain: "recruitment", status: "proposed", editable: true,
+      summary: "Set up 2 interview rounds for DevOps Engineer.", created_at: "2026-12-10T10:00:00Z", expires_at: "2026-12-10T10:30:00Z",
+      args: {
+        job: "job-1", job_title: "DevOps Engineer", schedule_after: true, assumed: ["rounds", "interviewers:0", "interviewers:1"],
+        notes: ["Not suggested because of approved leave: Kiran Rao (2026-12-14 to 2026-12-16)."],
+        rounds: [
+          { name: "Technical round", interview_type: "technical", duration_minutes: 60, interviewers: ["meena@example.com"], interviewer_names: [], location: null, requires_hr: false },
+          { name: "HR round", interview_type: "phone", duration_minutes: 30, interviewers: ["hr@example.com"], interviewer_names: [], location: null, requires_hr: true }
+        ]
+      }
+    };
+    const edited = { ...rounds, args: { ...rounds.args, rounds: [{ ...rounds.args.rounds[0], duration_minutes: 45 }, rounds.args.rounds[1]] } };
+    const plan = {
+      plan_id: "plan-7", status: "awaiting_confirmation", job_title: "DevOps Engineer", round: { name: "Technical round", required_interviewers: [] },
+      timezone: "Asia/Kolkata", counts: { eligible: 1, awaiting_confirmation: 1, awaiting_evaluation: 0, unable_to_schedule: 0 },
+      items: [{ application_id: "app-1", candidate_name: "Ravi Kumar", status: "awaiting_confirmation" }]
+    };
+    mocks.apiRequest
+      .mockResolvedValueOnce({ conversation_id: "c-20", reply: "I asked People and Leave and attendance.", domain: "recruitment", specialist: "recruitment",
+        consulted: ["people", "time"], mode: "rules", actions: [rounds], plans: [], tool_calls: [] })
+      .mockResolvedValueOnce(edited)
+      .mockResolvedValueOnce({ ...edited, status: "executed", editable: false, args: null, result: { plan_id: "plan-7", note: "Rounds saved. Technical round schedule prepared." } })
+      .mockResolvedValueOnce(plan);
+
+    render(<AgentChat isHr />);
+    ask("set up and schedule interviews for DevOps Engineer next week");
+    const card = await screen.findByLabelText("Interview rounds");
+    expect(screen.getByText("Recruitment · asked People, Leave and attendance")).toBeTruthy();
+    expect(card.textContent).toContain("Technical round · 60 min · technical");
+    expect(card.textContent).toContain("meena@example.com");
+    expect(card.textContent).toContain("Kiran Rao");
+    expect(card.querySelectorAll(".job-suggested").length).toBe(2);
+    expect(card.textContent).toContain("Nothing is booked until you confirm it");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Round 1 minutes"), { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.getByLabelText("Interview rounds").textContent).toContain("Technical round · 45 min"));
+    expect(mocks.apiRequest.mock.calls[1][1].body.args.rounds[0]).toMatchObject({ duration_minutes: 45, interviewers: ["meena@example.com"] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("Rounds saved. Technical round schedule prepared.")).toBeTruthy();
+    expect(await screen.findByText(/Schedule proposal · DevOps Engineer · Technical round/)).toBeTruthy();
+    expect(mocks.apiRequest).toHaveBeenLastCalledWith("/interviews/scheduling-plans/plan-7");
+    expect(screen.getByRole("button", { name: "Confirm plan and book" })).toBeTruthy();
   });
 
   it("shows a drafted job with every field, saves edits to the proposal and accepts it", async () => {

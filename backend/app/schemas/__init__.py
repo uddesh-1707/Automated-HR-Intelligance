@@ -140,6 +140,8 @@ class InterviewSchedulePlanRequest(BaseModel):
     job_id: str | None = None
     round_id: str | None = None
     application_ids: list[str] | None = Field(default=None, max_length=500)
+    # Interviewers for this plan instead of the round's configured ones (the job's rounds are not changed).
+    interviewers: list[EmailStr] | None = Field(default=None, min_length=1, max_length=10)
     window_start: datetime | None = None
     window_end: datetime | None = None
     window_start_date: date | None = None

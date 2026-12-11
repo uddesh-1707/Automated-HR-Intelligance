@@ -106,7 +106,8 @@ def test_manager_approves_direct_reports_only(client, admin_headers):
     assert client.get(f"{ME}/team-requests", headers=other_auth).json()["total"] == 0
 
     decision = {"decision": "approve", "note": "Enjoy"}
-    assert client.post(f"{ME}/team-requests/{request['id']}/decision", json=decision, headers=other_auth).status_code == 403
+    # Not their report: told it does not exist (no status or approver), 404 since the 2026-12-10 review.
+    assert client.post(f"{ME}/team-requests/{request['id']}/decision", json=decision, headers=other_auth).status_code == 404
     assert client.post(f"{ME}/team-requests/{request['id']}/decision", json=decision, headers=member_auth).status_code == 403
     approved = client.post(f"{ME}/team-requests/{request['id']}/decision", json=decision, headers=lead_auth)
     assert approved.status_code == 200 and approved.json()["status"] == "approved"

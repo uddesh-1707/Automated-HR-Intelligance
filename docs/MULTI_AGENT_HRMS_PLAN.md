@@ -1,6 +1,64 @@
 # Plan: from the current HRMS to the automated multi-agent HRMS
 
-Status on 2026-12-07. Sources: the proposal (`Digital_HRMS_Project_Proposal_Real_Time_Problems_and_Solutions.pdf`, 11 features), `TECHNICAL_DOCUMENTATION.md` (target agent design), `CLAUDE.md` (what is built), and the code in `backend/app/services/agent/`.
+Status on 2026-12-10 (first written 2026-12-07). Sources: the proposal (`Digital_HRMS_Project_Proposal_Real_Time_Problems_and_Solutions.pdf`, 11 features), `TECHNICAL_DOCUMENTATION.md` (target agent design), `CLAUDE.md` (what is built), and the code in `backend/app/services/agent/`.
+
+## 0. Progress at a glance
+
+**Where we are:** of the proposal's 11 features, 4 are done (employees, leave, payroll, resume screening), 6 work for daily use but miss a promised part (recruitment: offers; attendance: overtime; self-service: performance pages; documents: cloud storage; analytics: all but hiring; chatbot: policy answers) and 1 is not started (performance). The multi-agent core is built and working: a supervisor that understands requests with the AI model, six specialists, handoffs, agents asking each other, split requests, and a person confirming every change. Phases 0 and 1 are done; Phase 1 grew well past its plan (see its status). Phases 2–7 are not started.
+
+| Area | State | Notes |
+|---|---|---|
+| Employees, attendance, leave, payroll, documents, self-service | **In daily use** | Leave has a real approval chain (manager → skip-level → HR, escalation, delegation, overrides). Payroll is Indian rules, admin-only. Gaps: overtime, cloud storage, performance pages. |
+| Recruitment (feature 2) | **Mostly done** | Jobs drafted and published from chat, AI screening, background shortlists, interview rounds, scheduling and outcomes from chat. Offers (Milestone 2), hire + onboarding (Milestone 3), candidate status page and hiring analytics (Milestone 4) done 2026-12-10. Missing: the end-to-end check (Milestone 5). |
+| AI resume screening (feature 10) | **Done, needs tuning** | Parsing works on PDF/DOCX/TXT; AI insights work; semantic matching tested live with Pinecone (2026-12-10). Experience years are rarely read from real resumes (see "Next"). |
+| HR assistant / multi-agent (feature 11) | **Core done** | Onboarding specialist done (Milestone 3). Missing the **Policy specialist (RAG)**, and the Performance and Analytics specialists that come with their modules. |
+| Performance (6), analytics (9), overtime (part of 3) | **Not started** | Phases 3 and 5. |
+| Cloud storage, compliance agent, payroll agent, MCP | **Not started** | Phases 6 and 7. |
+
+**Priority set by the user on 2026-12-10: finish the recruitment pipeline from start to end** (section 0.1). It replaces the order below until it is done.
+
+**Next, in order (before that decision):**
+1. **Finish what is open** (S): ~~fix the resume parser findings~~ (done 2026-12-10), ~~re-match the 4 existing applications~~ (done), ~~run a code review on the matching and interview work~~ (done: 8 findings fixed), and push.
+2. **Phase 2 — Policy specialist with RAG** (M): Pinecone and the embedding provider are now set up and tested, so this is the cheapest feature to finish; it completes feature 11's "ask about policies".
+3. **Phase 3 — Performance** (L): completes features 6 and 7 at once.
+4. **Phase 4 — Offers and onboarding** (L): completes feature 2; decide the LangGraph gate at its start.
+5. Then Phase 5 (overtime + analytics), Phase 6 (payroll and compliance agents, cloud storage), Phase 7 (hardening).
+
+**Things to improve in what exists** (from testing and CLAUDE.md "Known open issues"):
+- Resume parser: fixed 2026-12-10 (experience from phrasings and job dates, 4 of 4 real resumes; slash and bracket skills). Still no OCR for scanned PDFs.
+- The free Groq tier's daily budget (200,000 tokens) runs out in a day of testing; AI screening insights then fall back to rules.
+- Semantic thresholds for Pinecone's model were measured on a few dozen examples; check them against real applications.
+- The free Groq tier rate-limits teamwork replies (they fall back to rules); a paid tier or smaller prompts would help.
+- Layering: some recruitment helpers still live in the API routers (CLAUDE.md lists which).
+- Notifications are in-app only for leave; live push is per process.
+- Payroll tax rules are FY 2025-26; check them before finalizing FY 2026-27.
+
+## 0.1 Recruitment pipeline, start to end (current priority)
+
+**Principle: automatic, with a person in the loop.** The system reads, scores, prepares, schedules, reminds and records by itself; a person approves every decision about a candidate, everything sent to a candidate and everything with pay in it (one click on a card or a screen, audited). **Triggers** connect the stages: each event prepares the next step and waits for approval, so the pipeline moves on its own and stops only where a person decides.
+
+| Stage | System does automatically | Person approves | State |
+|---|---|---|---|
+| 1. Job opening | Drafts the job, asks for what is missing, closes the job when every opening is filled | Accepts the draft, publishes | Built, with openings and "every opening filled" (closing is HR's click) |
+| 2. Applications | Parses, redacts, scores, sends "application received" (every intake path), flags repeat applicants | — | Built; **repeat applicants, consent and retention (DPDP), OCR: to do** |
+| 3. Screening | Match %, recommendation, insights, moves strong matches to Screening (never rejects), ranks shortlists | Accepts recommendations | Built; stale shortlist rows and HR's edits being overwritten fixed (2026-12-10) |
+| 4. Communication | Drafts emails; **a rejection prepares its email (trigger, done)** | Approves each email | Built, with cancellation emails; **candidate status page built** (Milestone 4, 2026-12-10): personal link in the received email, rejection shown only after HR's email |
+| 5. Interviews | Finds interviewers, avoids their leave, plans slots, Zoom links; **a pass prepares the next round's plan (trigger, done)**; feedback reminders; decision summary | Confirms plans; records pass / fail | Built, with feedback reminders, the decision summary and the A→B→A fix |
+| 6. Offer | Fills the offer from job and candidate, salary breakdown, PDF, expiry; last round passed → "ready for an offer" and an offer draft (trigger) | Admin sets the pay and approves; HR sends; candidate accepts or declines by link | **Built** (Milestone 2, 2026-12-10) |
+| 7. Hire | Creates the employee from the candidate, links records, marks the opening filled, sends the account invitation | Confirms the hire (department, manager, invite) | **Built** (Milestone 3, 2026-12-10): pay copied from the approved offer, signed letter filed as an admin-only document, application `hired`, openings check |
+| 8. Onboarding | Checklist per department, owners and due dates, reminders, progress | Task owners mark done; HR verifies documents | **Built** (Milestone 3, 2026-12-10): default and per-department templates, documents and account tasks tick themselves, reminders job, HR page, new joiner's page with uploads, manager tasks, Onboarding specialist |
+| 9. Close the loop | Funnel analytics (time to hire, conversion, acceptance, source) | — | **Built** (Milestone 4, 2026-12-10): Hiring analytics page, API and assistant tool `hiring_funnel`; funnel by furthest stage reached, drop-off, time to hire and to first interview, offers, sources, per job with time to fill |
+
+**Triggers** (`services/pipeline_triggers.py`): round passed → next round's plan (HR confirms); last round passed → "ready for an offer" (→ offer draft in Milestone 2); round failed → HR is asked (rejecting stays HR's decision); rejected → rejection email draft (HR approves); offer accepted → "confirm the hire" in Waiting for you (HR confirms; the hire creates the employee and starts the checklist, Milestone 3); every opening filled → HR is told and closes the job (drafting rejections for the remaining applicants is not built yet). HR sees everything prepared in **Waiting for you** on the Interviews page and in notifications.
+
+**Milestones:**
+1. ~~**Fill the gaps in stages 1–5 and add triggers**~~ (M). **Done 2026-12-10:** the trigger service and its triggers, "Waiting for you", rejection drafts, openings and "every opening filled", cancellation emails, feedback reminders, the decision summary (page, API and assistant), the A→B→A reschedule email, stale shortlist rows, HR's corrections surviving re-matching; "application received" already existed. Left for later in stage 2: repeat applicants, consent and retention (DPDP), OCR.
+2. ~~**Offers**~~ (M). **Done 2026-12-10:** offer from the application (also drafted automatically after the last round), admin-only pay with the salary breakdown from `payroll_rules.py`, admin approval and send back, letter PDF, one-time candidate link to accept or decline, expiry job, revisions, withdrawal, resend; assistant tools `offer_status`, `prepare_offer`, `send_offer`. Filing the accepted letter in documents waits for Milestone 3 (it needs the employee record).
+3. ~~**Hire → employee + onboarding**~~ (L). **Done 2026-12-10:** `POST /offers/{id}/hire` (HR) creates the employee from the candidate and the accepted offer (approved pay copied, never retyped or shown to non-admins), files the signed letter as an admin-only `OFFER_LETTER`, moves the application to hired, starts the onboarding checklist and emails a sign-up link; checklists from a default template or one per department (documents, account set-up, HR, IT and manager tasks with due dates), document and account tasks complete themselves, reminders job, HR Onboarding page with the template editor, the new joiner's page (with document uploads) and their manager's tasks; Onboarding specialist (`onboarding_status`, `missing_documents`, `complete_onboarding_task`) and Recruitment's `confirm_hire`. IT has no role of its own yet: HR ticks IT tasks.
+4. ~~**Candidate status page + funnel analytics**~~ (S–M). **Done 2026-12-10:** the candidate's status page (one-time link in the "application received" email or sent by HR, 180 days, hash only; steps, booked interviews, a sent offer; never scores, notes, interviewers or pay; a rejection only after HR's rejection email was sent); hiring analytics (`GET /recruitment/analytics`, Hiring analytics page, assistant `hiring_funnel`) worked out from existing records; applications record their source.
+5. **End-to-end check** (S): one smoke test from job to completed onboarding, by screens and by assistant, and a browser check.
+
+**Decisions taken on 2026-12-10** (the user: "yes go ahead with milestone 2 with your recommendations"): administrators approve offers; candidate pages by one-time token link, no candidate login; onboarding state in MongoDB records with the scheduler, not LangGraph; manager approval for new jobs and a careers page later.
 
 ## 1. The goal, in one paragraph
 
@@ -27,24 +85,24 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
 | # | Feature | Proposal's promised solution | Built | Still missing |
 |---|---|---|---|---|
 | 1 | Employee management | Central database, profile, department, salary, documents, search | Done | — |
-| 2 | Recruitment | Job postings, candidate portal, pipeline, status tracking, **offer generation** | Jobs, public apply page, pipeline, interviews, evaluations, emails | **Offer generation**, candidate status page, **onboarding** (from the technical document) |
+| 2 | Recruitment | Job postings, candidate portal, pipeline, status tracking, **offer generation** | Jobs, public apply page, pipeline, interviews, evaluations, emails; from the assistant: job drafts and publishing, interview rounds, scheduling, outcomes; background shortlists | Offers, onboarding and the candidate status page done 2026-12-10 (Milestones 2–4); still missing: a careers page listing every open job |
 | 3 | Attendance | Check-in/out, work hours, **overtime and attendance reports** | Check-in/out, hours, late/half-day/absent, holidays, corrections, LOP | **Overtime**, exportable attendance reports |
-| 4 | Leave | Requests, approval workflow, balance, holiday calendar | Done | Carry-forward is manual; sandwich rule; email notices |
+| 4 | Leave | Requests, approval workflow, balance, holiday calendar | Done, with approval chains, escalation, delegation and HR overrides (2026-12-09) | Carry-forward is manual; sandwich rule; email notices |
 | 5 | Payroll | Automatic payroll, tax/PF, payslip PDF | Done (Indian rules, runs, PDF, CSV) | Full and final settlement, Form 16, PF/ESI challans, bank file; check FY 2026-27 tax rules |
 | 6 | Performance | KPI tracking, quarterly reviews, ratings, goals, analytics | **Nothing** | Everything |
 | 7 | Self-service | Payslips, apply leave, update profile, view attendance | All of that (profile edit is phone only) | Performance pages; more editable profile fields (address, emergency contact) |
 | 8 | Documents | **Secure cloud storage**, versioning, download | Versions, verification, expiry, policies with acknowledgement; local disk | **Cloud storage**; offer letters filed automatically |
 | 9 | Dashboard & analytics | Hiring, attendance, leave, payroll analytics; attrition reports | Recruitment dashboard, headcount by department | **Attendance, leave, payroll and attrition analytics** |
-| 10 | AI resume screening | Extract skills, compare with JD, rank | Done | Known scoring issues (see CLAUDE.md) |
-| 11 | AI HR chatbot | Natural-language chatbot integrated with the HRMS | HR assistant: leave, attendance, people, documents, payslips, notifications; confirmations | **Policy answers (RAG)**, specialist agents, one assistant instead of two |
+| 10 | AI resume screening | Extract skills, compare with JD, rank | Done: parsing, automatic screening with AI insights, semantic matching (Pinecone, tested live 2026-12-10), embedding cache, background shortlists | Parser misses most experience years; tune thresholds on real data; known scoring issues (CLAUDE.md) |
+| 11 | AI HR chatbot | Natural-language chatbot integrated with the HRMS | HR assistant with a supervisor and 6 specialists (Time, People, Payroll, Documents, Recruitment, General), AI routing, handoffs, agents asking each other, split requests, chat history, confirmations | **Policy answers (RAG)**; retire the older Recruitment assistant |
 
 ### 2.2 Agents against TECHNICAL_DOCUMENTATION.md
 
 | Agent in the document | Today | Plan |
 |---|---|---|
-| Coordinator | `agent/supervisor.py`: routes to a specialist, which answers with only its own tools (Phase 1 done) | Add specialists in later phases |
-| Recruitment | Recruitment specialist under the supervisor (`agent/recruitment_tools.py`, Phase 1 done); the older `recruitment_agent.py` endpoint still works | Carry plan context into follow-ups |
-| Onboarding | — | Built with the onboarding module (Phase 4) |
+| Coordinator | `agent/supervisor.py` + `agent/router.py`: the AI model picks the specialist from the conversation (keyword rules as the fallback); handoffs; splits a request across up to 3 specialists | Add specialists in later phases |
+| Recruitment | Recruitment specialist: jobs (draft, publish, auto-screen), screening, shortlists (background), interview rounds (asks People and Time in code), scheduling, outcomes | Offers (Phase 4); retire the older `recruitment_agent.py` |
+| Onboarding | Onboarding specialist (`agent/onboarding_tools.py`) | **Built** 2026-12-10 (Milestone 3) |
 | Performance | — | Built with the performance module (Phase 3) |
 | Learning & development | — | **Deferred**: not one of the 11 features |
 | Payroll | Assistant only lists your own payslips | Admin payroll specialist: explain a run, flag unusual changes, prepare drafts as proposals (Phase 6) |
@@ -52,17 +110,18 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
 | Engagement (chatbot + sentiment) | Chatbot part exists | Chatbot becomes the Policy specialist with RAG (Phase 2); **sentiment not built** |
 | Compliance | Audit logs; one reminder job | Background compliance agent: scheduled checks that notify people (Phase 6) |
 
-**Count today:** 1 built (Recruitment), 2 partly built (Coordinator, chatbot), 6 not started.
+**Count today:** 2 built (Coordinator, Recruitment), plus specialists the document doesn't name (Time, People, Documents, General); chatbot partly built (no policy RAG); Payroll partly (own payslips only); Onboarding built (2026-12-10); not started: Performance, Analytics, Compliance agent (Learning is deferred).
 
 ### 2.3 Platform pieces from the technical document
 
 | Piece | Today | Plan |
 |---|---|---|
-| Tool registry with roles | Done (`agent/tools.py`, each tool has a `domain` and roles) | Group tools by specialist (Phase 1) |
+| Tool registry with roles | Done, grouped by specialist | — |
+| Agent-to-agent | Done: `ask_specialist` (LLM path) and `collaboration.ask` in code (both paths), read-only, same permissions | Use it in new specialists |
 | Human approval of writes | Done (`agent/actions.py`) | Keep for every agent |
 | Conversation memory | Done (last 100 messages, 90-day retention) | Add conversation summaries for long chats (Phase 7); no long-term "a-mem" store |
-| Run traces | Done (`agent_runs`) | Add an evaluation set and routing metrics (Phase 1) |
-| RAG | Resumes only (Pinecone) | Policies and handbook (Phase 2) |
+| Run traces | Done (`agent_runs`, with route and consult steps); evaluation set of 508 cases at 100% on the rules path, plus an opt-in live evaluation of the AI routing | Keep adding real phrasings |
+| RAG | Resumes only: Pinecone index `hrms-resumes`, Pinecone's hosted embedding model, MongoDB embedding cache, tested live 2026-12-10 | Policies and handbook in their own namespace (Phase 2) |
 | MCP | None | Expose the tool registry as an MCP server, read tools first (Phase 7) |
 | Background jobs | Done (`scheduler.py`) | Compliance checks and reminders run here (Phase 6) |
 | Live push | One API process only | Shared across processes (Phase 7) |
@@ -74,7 +133,7 @@ An HRMS that covers the proposal's 11 features, where people can do their HR wor
                                │  chat
                                ▼
                     Supervisor (router)
-        rules classifier first; LLM classification if configured
+        LLM classification if configured (built 2026-12-10, agent/router.py); database facts first; keyword rules as the fallback
                                │  hands the turn to one specialist
    ┌──────────┬──────────┬─────────┬────────────┬────────────┬─────────────┬──────────┬───────────┐
    People     Time       Payroll   Recruitment  Onboarding   Performance   Policy     Analytics
@@ -134,6 +193,8 @@ These are listed in CLAUDE.md under "Known open issues". Agents will act on top 
 **Done when:** every current assistant test passes unchanged; routing accuracy on the evaluation set ≥ 95%; recruitment questions are answered in the HR assistant instead of being pointed elsewhere.
 
 **Status:** implemented 2026-12-08; see [phases/PHASE_1.md](phases/PHASE_1.md). The specialist is a `Specialist` (not `AgentSpec`) in `specialists.py`, with a General specialist for greetings, notifications and refusals. The evaluation set has 285 cases (95.6% routing before the rule fixes, 100% after; the rules were tuned against it). One assertion in `test_agent.py` changed, because it checked the old "use the Recruitment assistant" pointer that this phase removes. The HR assistant's scheduling does not yet carry the previous plan as context ("these candidates").
+
+**Extended after Phase 1 (2026-12-09 to 2026-12-10, all asked for by the user; details in CLAUDE.md's changelog):** a real leave approval workflow and the HR manager role; automatic resume screening; chat history; password reset; AI routing with handoffs; agents asking each other and split requests; job drafts that publish from one card; the full interview flow from chat (rounds, scheduling, outcomes) using agent-to-agent calls in code; faster matching (one embedding per text, a MongoDB cache, background shortlists); Pinecone's hosted model as the embedding provider, tested live.
 
 ### Phase 2 — Policy specialist with RAG (M) → completes feature 11
 
@@ -220,7 +281,7 @@ These are listed in CLAUDE.md under "Known open issues". Agents will act on top 
 
 ## 5. Decisions
 
-1. **One specialist per turn** at first. Cross-area requests ("approve this offer and start onboarding") become a short sequence of proposals, each confirmed. This keeps every change visible to a person.
+1. **One change per reply.** Specialists may ask each other for facts and one message may be split across up to 3 specialists (built 2026-12-10), but each reply proposes at most one change, and every change is confirmed by a person.
 2. **Tools stay thin.** If an agent needs a rule, the rule goes into the service, so the screens get it too.
 3. **The rules path stays.** Each specialist answers its top questions without an LLM; the evaluation set runs on it in CI.
 4. **No sensitive data to the LLM.** Where a reply needs salary figures, code fills them in after the LLM has written the text.

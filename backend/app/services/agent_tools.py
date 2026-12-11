@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from pymongo.database import Database
 
-from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEWS, JOBS
+from app.models import APPLICATIONS, AUDIT_LOGS, CANDIDATES, EMAIL_LOGS, INTERVIEWS, JOBS, OFFERS
 
 STAGES = ["needs_review", "screening", "interview", "offer", "hired", "rejected"]
 TOOL_DEFINITIONS = [
@@ -132,21 +132,27 @@ def shortlist_candidates(db: Database, user: dict, args: dict, context_job_id: s
 
 
 def run_shortlist(db: Database, user: dict, job: dict, limit: int | None, apply: bool) -> dict:
-    """Rank the job's applications and save the shortlist; ``apply`` also moves eligible ones to screening."""
-    from app.api.v1.recruitment import run_shortlisting
+    """Start ranking the job's applications in the background (``apply`` also moves eligible ones to screening).
+
+    Ranking takes seconds per applicant, so it never runs inside a chat reply or a Confirm: the person is notified
+    when it is ready. When the run has already finished (it ran inline), its summary is returned too.
+    """
+    from app.services import shortlist_runs
 
     try:
-        result = run_shortlisting(db, job, user, limit, apply, reassess=True)
+        run = shortlist_runs.start(db, user, job, limit, apply)
     except HTTPException as exc:
         return {"error": str(exc.detail)}
-    top = [
-        {"rank": r["rank"], "application_id": r["application_id"], "candidate_name": r["candidate_name"], "status": r["status"],
-         "score": r["score"], "explanation": r["explanation"], "gaps": [g["requirement"] for g in r["evidence_gaps"]][:6]}
-        for r in result["results"][:25]
-    ]
-    return {"job_id": job["_id"], "job_title": job["title"], "limit": result["limit"], "counts": result["counts"],
-            "moved_to_screening": result["moved_to_screening"], "semantic_used": result["semantic_used"],
-            "llm_used": result["llm_used"], "results": top, "count": len(top)}
+    if run["status"] == "done":
+        summary = run["summary"] or {}
+        note = f"Shortlist ready: {summary.get('counts', {}).get('shortlisted', 0)} shortlisted."
+    elif run.get("already_running"):
+        note = f"A shortlist for {job['title']} is already being prepared; you'll get a notification when it's ready."
+    else:
+        note = (f"Ranking {run['applications']} application(s) for {job['title']} in the background. You'll get a "
+                f"notification when it's ready; then ask \"screening results for {job['title']}\".")
+    return {"id": run["id"], "status": run["status"], "job_id": job["_id"], "job_title": job["title"], "note": note,
+            "applications": run["applications"], **({"summary": run["summary"]} if run.get("summary") else {})}
 
 
 def set_application_stage(db: Database, user: dict, args: dict, message: str) -> dict:
@@ -180,6 +186,9 @@ def check_stage_change(db: Database, application_id: str, stage: str) -> tuple[d
                 return None, {"error": f"Cannot move to {stage}: {round_item['name']} has no recorded Passed outcome."}
     if stage == application.get("stage"):
         return None, {"error": f"The application is already in {stage}."}
+    if stage == "hired" and db[OFFERS].find_one({"application_id": application["_id"], "status": "accepted", "employee_id": None}, {"_id": 1}):
+        return None, {"error": "This candidate accepted their offer: confirm the hire instead (\"confirm the hire of <name>\"), "
+                               "which also adds them to the employee directory and starts onboarding."}
     return application, None
 
 
@@ -188,6 +197,9 @@ def apply_stage_change(db: Database, user: dict, application: dict, stage: str) 
     db[APPLICATIONS].update_one({"_id": application["_id"]}, {"$set": {"stage": stage, "updated_at": now}})
     db[AUDIT_LOGS].insert_one({"event": "application_stage_changed_by_assistant", "application_id": application["_id"],
                                "previous_stage": application.get("stage"), "new_stage": stage, "user_id": user["_id"], "created_at": now})
+    from app.services import pipeline_triggers
+
+    pipeline_triggers.on_stage_changed(db, application["_id"], application.get("stage"), stage, user["_id"])
     candidate = db[CANDIDATES].find_one({"_id": application["candidate_id"]}) or {}
     return {"application_id": application["_id"], "candidate_name": candidate.get("name"), "previous_stage": application.get("stage"), "stage": stage}
 

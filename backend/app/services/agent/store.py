@@ -43,10 +43,28 @@ def append_turn(db: Database, conversation_id: str, domain: str | None, messages
     )
 
 
-def history_messages(conversation: dict, limit: int = 12) -> list[dict]:
-    """Recent user/assistant text only (no tool payloads), in LLM message format."""
-    return [{"role": m["role"], "content": m["content"]} for m in conversation.get("messages", [])[-limit:]
-            if m.get("role") in ("user", "assistant") and m.get("content")]
+ACTION_OUTCOMES = {"proposed": "waiting for the person to press Confirm", "executing": "being done now", "executed": "DONE",
+                   "cancelled": "cancelled by the person", "failed": "FAILED", "expired": "expired without being confirmed"}
+
+
+def history_messages(conversation: dict, limit: int = 12, db: Database | None = None) -> list[dict]:
+    """Recent user/assistant text only (no tool payloads), in LLM message format.
+
+    With ``db``, each reply that showed action cards also says what became of them ("Save the job posting ... : DONE"):
+    the person confirms on the card, outside the chat text, so without this the model believes nothing happened.
+    """
+    messages = [m for m in conversation.get("messages", [])[-limit:] if m.get("role") in ("user", "assistant") and m.get("content")]
+    ids = [action_id for m in messages for action_id in m.get("action_ids", [])]
+    actions = {a["_id"]: a for a in db[AGENT_ACTIONS].find({"_id": {"$in": ids}}, {"summary": 1, "status": 1})} if db is not None and ids else {}
+    history = []
+    for m in messages:
+        content = m["content"]
+        cards = [actions[a] for a in m.get("action_ids", []) if a in actions]
+        if cards:
+            content += "\n" + "\n".join(f"[Action card: {card.get('summary', '')[:300]} Status: "
+                                         f"{ACTION_OUTCOMES.get(card.get('status'), card.get('status'))}.]" for card in cards)
+        history.append({"role": m["role"], "content": content})
+    return history
 
 
 def _summary(c: dict) -> dict:
@@ -77,6 +95,7 @@ def read_conversation(db: Database, user: dict, conversation_id: str) -> dict:
     last = {action_id: index for index, m in enumerate(messages) for action_id in m.get("action_ids", [])}
     return {**_summary(c), "messages": [
         {"role": m["role"], "content": m["content"], "at": m["at"], "action_ids": m.get("action_ids", []), "specialist": m.get("specialist"),
+         "consulted": m.get("consulted", []),
          "actions": [found[a] for a in m.get("action_ids", []) if a in found and last[a] == index], "plan_ids": m.get("plan_ids", [])}
         for index, m in enumerate(messages)]}
 

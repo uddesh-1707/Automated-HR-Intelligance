@@ -26,6 +26,8 @@ class Turn:
         self.proposals: list[dict] = []
         self.plans: list[dict] = []  # interview scheduling plans prepared in this reply (HR confirms them separately)
         self.tool_calls: list[dict] = []
+        self.consults = 0  # questions this specialist asked other specialists in this reply
+        self.consulted: list[str] = []  # which specialists answered them
 
     def tool(self, name: str) -> Tool:
         """A tool this specialist may use. The same refusal for "doesn't exist", "not yours" and "not this specialist's"."""
@@ -43,7 +45,8 @@ class Turn:
             if tool.uses_message:
                 if self.plans:
                     raise HTTPException(status_code=409, detail="One scheduling plan per reply: review the first one.")
-                args = {"instruction": (self.message or (args or {}).get("instruction") or "")[:1000]}
+                # The instruction is always the person's own message; the model may add only the other fields.
+                args = {**(args or {}), "instruction": (self.message or (args or {}).get("instruction") or "")[:1000]}
             result = tool.handler(self.db, self.user, actions.validate_args(tool, args or {}))
         except HTTPException as error:
             self.trace.step("tool", name, "error", started, str(error.detail))
@@ -65,7 +68,13 @@ class Turn:
         if self.proposals:
             raise HTTPException(status_code=409, detail="Let's do one change at a time: confirm or cancel the first one.")
         try:
-            self.tool(name)
+            tool = self.tool(name)
+            if tool.collaborate:  # ask the other specialists first (only when the person's own words ask for it)
+                checked = actions.validate_args(tool, args)
+                problem = tool.guard(checked, self.message) if tool.guard else None
+                if problem:
+                    raise HTTPException(status_code=422, detail=problem)
+                args = tool.collaborate(self, checked).model_dump(mode="json")
             proposal = actions.propose(self.db, self.user, name, args, conversation_id=self.conversation_id, run_id=self.trace.id,
                                        message=self.message)
         except HTTPException as error:
