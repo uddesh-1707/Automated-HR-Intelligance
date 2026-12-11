@@ -46,7 +46,10 @@ from app.schemas import (
     ShortlistRequest,
     SemanticSearchResult,
 )
-from app.services import email_drafts, hiring_decision, pipeline_triggers, screening, shortlist_runs
+from app.schemas.offers import OfferToken
+from app.services import (
+    application_status, email_drafts, hiring_decision, pipeline_triggers, recruitment_analytics, screening, shortlist_runs,
+)
 from app.services.application_processing import process_application
 from app.services.email_notifications import (
     EmailDeliveryError,
@@ -273,6 +276,7 @@ def create_application(
         "candidate_id": candidate_id,
         "job_id": job["_id"],
         "stage": "needs_review",
+        "source": "google_forms",  # where the application came from (hiring analytics)
         "parsed_resume": parsed,
         "resume_path": stored_path,
         "resume_filename": Path(filename).name,
@@ -670,6 +674,7 @@ def submit_public_application(
         "candidate_id": candidate_id,
         "job_id": job["_id"],
         "stage": "needs_review",
+        "source": "careers_page",  # the job's public application link (hiring analytics)
         "parsed_resume": parsed,
         "resume_path": stored_path,
         "resume_filename": Path(resume.filename or "resume").name,
@@ -777,6 +782,30 @@ def list_applications(
 def pipeline_waiting(db: MongoDatabase, user: HRUser) -> dict:
     """What the pipeline prepared that waits for HR: plans to confirm, emails to approve, decisions to make."""
     return pipeline_triggers.waiting_for_hr(db)
+
+
+@router.get("/analytics")
+def hiring_analytics(
+    db: MongoDatabase,
+    user: HRUser,
+    job_id: str | None = Query(default=None, max_length=64),
+    date_from: str | None = Query(default=None, max_length=10),
+    date_to: str | None = Query(default=None, max_length=10),
+) -> dict:
+    """Hiring funnel for applications received in a date range (IST days; default the last 90 days)."""
+    return recruitment_analytics.funnel(db, job_id=job_id, date_from=date_from, date_to=date_to)
+
+
+@router.post("/public/application-status")
+def application_status_by_link(data: OfferToken, db: MongoDatabase) -> dict:
+    """The candidate's status page. The one-time token is in the body, so it stays out of access logs."""
+    return application_status.public_view(db, data.token)
+
+
+@router.post("/applications/{application_id}/status-link")
+def send_status_link(application_id: str, db: MongoDatabase, user: HRUser) -> dict:
+    """Email the candidate a new status link (the old one stops working); the link is returned once to copy."""
+    return application_status.send_link(db, application_id, user)
 
 
 @router.get("/dashboard/summary")

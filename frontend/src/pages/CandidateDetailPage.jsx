@@ -6,8 +6,39 @@ import { ErrorMessage, StageBadge } from "../components/Feedback";
 import { ScreeningSummary } from "../components/Screening";
 import DecisionSummary from "../components/DecisionSummary";
 import OfferPanel from "../components/OfferPanel";
+import InviteLinkCard from "../components/InviteLinkCard";
 
 const stages = ["needs_review", "screening", "interview", "offer", "hired", "rejected"];
+
+// The candidate's own status page: HR sends a new personal link (emailed; shown once to copy). The old link stops working.
+function StatusLinkPanel({ applicationId, email }) {
+  const [link, setLink] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function send() {
+    if (!window.confirm(`Email ${email} a new link to follow this application? Any earlier status link stops working.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      setLink({ ...(await apiRequest(`/recruitment/applications/${applicationId}/status-link`, { method: "POST" })), email });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel side-card" aria-label="Candidate status page">
+      <div className="eyebrow">STATUS PAGE</div>
+      <p className="muted">The candidate follows their application with a personal link from the "application received" email. It never shows scores or notes.</p>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      {link ? <InviteLinkCard invite={link} kind="status" />
+        : <button type="button" className="button button-quiet button-small" disabled={busy} onClick={send}>{busy ? "Sending…" : "Send status link"}</button>}
+    </section>
+  );
+}
 
 export default function CandidateDetailPage() {
   const { applicationId } = useParams();
@@ -265,6 +296,7 @@ export default function CandidateDetailPage() {
           <form className="form-grid" onSubmit={e => save(e)}><label className="full">Full name<input required name="name" maxLength="180" value={form.name} onChange={change} /></label><label>Email address<input required type="email" name="email" value={form.email} onChange={change} /></label><label>Phone<input name="phone" value={form.phone || ""} onChange={change} /></label><label className="full">Skills <small>Separate with commas</small><input name="skills" value={form.skills} onChange={change} placeholder="Python, project management…" /></label><label>Experience (years)<input type="number" min="0" max="80" step="0.5" name="experience_years" value={form.experience_years ?? ""} onChange={change} /></label><label>Application stage<select name="stage" value={form.stage} onChange={change}>{stages.map(stage => <option key={stage} value={stage}>{stage.replaceAll("_", " ")}</option>)}</select></label><label className="full">Education<textarea rows="4" name="education" value={form.education || ""} onChange={change} /></label><label className="full">Internal HR notes<textarea rows="3" name="hr_notes" maxLength="10000" value={form.hr_notes || ""} onChange={change} placeholder="Visible only to your HR team" /></label><div className="form-actions full"><button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save review"}</button>{application.stage === "needs_review" && <button type="button" className="button button-dark" disabled={busy} onClick={() => save(null, "screening")}>Confirm & move to screening →</button>}</div></form>
         </section>
         <aside className="detail-side"><section className="panel side-card"><div className="eyebrow">APPLICATION</div><h3>{application.job.title}</h3><p>{application.job.department || "Department not set"}</p><div className="side-divider" /><div className="metadata"><span>Submitted</span><b>{new Date(application.applied_at).toLocaleString()}</b></div><div className="metadata"><span>Resume</span><b>{application.resume_filename}</b></div><div className="metadata"><span>File size</span><b>{(application.resume_size / 1024 / 1024).toFixed(2)} MB</b></div></section>
+          <StatusLinkPanel applicationId={application.id} email={application.candidate.email} />
           <section className="panel side-card resume-parse"><div className="metric-icon violet">✧</div><h3>Parsing, not guessing.</h3><p>Skills and experience are extracted from readable resume text. The candidate name and missing details are never inferred.</p></section>
           <Link to={`/interviews?application=${application.id}`} className="button button-primary button-wide">Schedule an interview <span>→</span></Link>
         </aside>

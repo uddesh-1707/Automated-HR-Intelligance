@@ -78,6 +78,7 @@ def create_indexes(db: Database) -> None:
     )
     db[APPLICATIONS].create_index("stage")
     db[APPLICATIONS].create_index("applied_at")
+    db[APPLICATIONS].create_index("status_token_hash", sparse=True)  # the candidate's status link
     db[APPLICATIONS].create_index([("job_id", 1), ("stage", 1), ("ats_score", -1)])
     db[APPLICATIONS].create_index([("processing_status", 1), ("updated_at", 1)])
     db[INTERVIEWS].create_index("application_id")

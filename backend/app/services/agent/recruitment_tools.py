@@ -21,7 +21,7 @@ from pydantic.json_schema import SkipJsonSchema
 from pymongo.database import Database
 
 from app.models import APPLICATIONS, CANDIDATES, EMPLOYEES, JOBS, OFFERS
-from app.services import agent_tools, job_suggestions, recruitment_agent, screening
+from app.services import agent_tools, job_suggestions, recruitment_agent, recruitment_analytics, screening
 from app.services import offers as offers_service
 from app.services.agent.base import HR, Tool
 from app.services.attendance import IST
@@ -38,6 +38,13 @@ class JobListArgs(BaseModel):
 class JobArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+
+
+class FunnelArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: str | None = Field(default=None, max_length=200, description=JOB_HINT)
+    days: int = Field(default=recruitment_analytics.DEFAULT_DAYS, ge=7, le=730,
+                      description="Look back this many days of applications (default 90).")
 
 
 class SearchApplicationsArgs(BaseModel):
@@ -260,6 +267,17 @@ def _application_label(db: Database, application: dict) -> str:
 
 def list_jobs(db: Database, user: dict, args: JobListArgs) -> dict:
     return agent_tools.list_jobs(db, args.model_dump(exclude_none=True))
+
+
+def hiring_funnel(db: Database, user: dict, args: FunnelArgs) -> dict:
+    """Counts, rates and days only: no candidate names, notes or pay."""
+    job = _job(db, args.job, required=False) if args.job else None
+    end = datetime.now(timezone.utc).astimezone(IST).date()
+    report = recruitment_analytics.funnel(db, job_id=job["_id"] if job else None,
+                                          date_from=date.fromordinal(end.toordinal() - args.days + 1).isoformat(),
+                                          date_to=end.isoformat())
+    report["jobs"] = report["jobs"][:5]
+    return report
 
 
 def hiring_summary(db: Database, user: dict, args: JobArgs) -> dict:
@@ -809,6 +827,12 @@ RECRUITMENT_TOOLS = [
     Tool("list_jobs", "recruitment", "Job postings with status, application counts and interview rounds.", HR, "read", JobListArgs, list_jobs),
     Tool("hiring_summary", "recruitment", "Applications by stage, upcoming interviews, pending evaluations and email problems, "
          "for one job or all.", HR, "read", JobArgs, hiring_summary),
+    Tool("hiring_funnel", "recruitment", "Hiring analytics for applications received in the last N days (default 90), one "
+         "job or all: the funnel (applied, screening, interview, offer, hired) with conversion rates, where rejected "
+         "candidates dropped out, time to hire and to the first interview (median and average days), offers sent and the "
+         "acceptance rate, applications by source, and the busiest jobs with time to fill. Use it for \"hiring funnel\", "
+         "\"time to hire\", \"offer acceptance rate\", \"conversion rate\", \"where do our candidates come from\".",
+         HR, "read", FunnelArgs, hiring_funnel),
     Tool("search_applications", "recruitment", "Search applications by candidate name, job or stage, ranked by ATS score.",
          HR, "read", SearchApplicationsArgs, search_applications),
     Tool("application_details", "recruitment", "One application: parsed resume, match evidence and missing criteria.",

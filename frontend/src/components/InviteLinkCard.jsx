@@ -1,12 +1,11 @@
 import { useToast } from "./Toast";
 
-// A one-time link: a signup invitation (HR or employee) or a password reset. It is emailed when email is set up, and
+// A one-time link: a signup invitation (HR or employee), a password reset or a candidate's status page. It is emailed when email is set up, and
 // always shown here once so it can be copied and sent another way.
 export default function InviteLinkCard({ invite, kind = "invite" }) {
   const toast = useToast();
-  const reset = kind === "reset";
-  const url = reset ? invite.reset_url : invite.signup_url;
-  const name = reset ? "Reset link" : "Invitation link";
+  const url = { reset: invite.reset_url, status: invite.status_url }[kind] ?? invite.signup_url;
+  const name = { reset: "Reset link", status: "Status link" }[kind] ?? "Invitation link";
 
   async function copyLink() {
     try {

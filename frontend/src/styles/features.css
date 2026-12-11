@@ -590,3 +590,27 @@ button.att-cell:hover { background: var(--surface-3); }
 .onboarding-template-tasks input, .onboarding-template-tasks select { width: 100%; }
 .hire-form, .hire-confirmed { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .hire-form .form-grid { margin: 12px 0; }
+
+/* Hiring analytics */
+.analytics-filters { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin-bottom: 18px; }
+.analytics-filters label { display: grid; gap: 6px; font: 500 .72rem/1.4 var(--font-mono); text-transform: uppercase; color: var(--muted); }
+.analytics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 18px 0; }
+.analytics-grid .panel h2 { margin-bottom: 12px; }
+.analytics-page .bar-value small { color: var(--muted); font-weight: 400; }
+.analytics-page td .text-link { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+
+/* Application status (candidate link) */
+.status-layout { max-width: 720px; }
+.application-status { display: grid; gap: 16px; }
+.application-status h1 { margin: 0; }
+.application-status h2 { font-size: 1rem; margin: 0 0 8px; }
+.status-steps { list-style: none; margin: 4px 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.status-step { display: grid; gap: 6px; font: 500 .72rem/1.4 var(--font-mono); text-transform: uppercase; color: var(--dim); padding-top: 8px; border-top: 3px solid var(--line); }
+.status-step span { min-height: 1em; }
+.status-step.done { color: var(--ink-soft); border-top-color: var(--positive); }
+.status-step.current { color: var(--ink-strong); border-top-color: var(--accent); }
+.status-now { padding: 14px 16px; border: 1px solid var(--line-strong); }
+.status-now p { margin: 6px 0 0; color: var(--ink-soft); }
+.status-interviews { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.status-interviews li { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.status-interviews span { color: var(--muted); font-size: .875rem; }

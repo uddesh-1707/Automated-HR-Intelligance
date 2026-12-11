@@ -61,13 +61,20 @@ def send_application_confirmation(db: Database, application_id: str) -> None:
         db[EMAIL_LOGS].insert_one(log)
     except DuplicateKeyError:
         return
+    from app.services import application_status  # imported here: it pulls in payroll and interview emails
+
+    status_link = ""
+    try:  # the candidate's status page; the link is in the email only (a hash is stored on the application)
+        status_link = "\n\n" + application_status.link_lines(application_status.issue_link(db, application_id))
+    except Exception:
+        logger.exception("Could not create a status link for application %s", application_id)
     try:
         send_email(
             recipient=candidate["email"],
             subject=f"Application received: {job['title']}",
             body=(
                 f"Hello {candidate['name']},\n\n"
-                f"We received your application for {job['title']}. The hiring team will review it.\n\n"
+                f"We received your application for {job['title']}. The hiring team will review it.{status_link}\n\n"
                 "Thank you,\nThe hiring team"
             ),
             message_id=make_msgid(idstring=key, domain="peopleflow.local"),

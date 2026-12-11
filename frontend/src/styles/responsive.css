@@ -141,3 +141,11 @@
   .onboarding-template-tasks thead { display: none; }
   .onboarding-template-tasks tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
 }
+
+@media (max-width: 760px) {
+  .analytics-grid { grid-template-columns: 1fr; }
+  .status-steps { grid-template-columns: 1fr; }
+  .status-step { grid-template-columns: 18px 1fr; border-top: 0; border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
+  .status-step.done { border-left-color: var(--positive); }
+  .status-step.current { border-left-color: var(--accent); }
+}

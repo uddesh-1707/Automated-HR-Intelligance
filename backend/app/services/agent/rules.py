@@ -285,7 +285,8 @@ STAGE_WORDS = [
     ("hired", r"hired?"), ("rejected", r"reject\w*"), ("interview", r"interview(?:ing)?(?: stage)?"),
 ]
 CANDIDATE_NOUN = r"(?:candidates?|applicants?|applications?|resumes?|cvs?|profiles?)"
-RECRUITMENT_HELP = ("For recruitment I can list jobs, give a hiring summary, find candidates and applications, show interview "
+RECRUITMENT_HELP = ("For recruitment I can list jobs, give a hiring summary or the hiring funnel (conversion, time to hire, "
+                    "offer acceptance, sources), find candidates and applications, show interview "
                     "outcomes, prepare interview schedules, shortlist applicants, move a candidate to another stage and create draft "
                     "job postings. Changes wait for you to press Confirm. Try \"hiring summary\" or \"shortlist candidates for Backend Engineer\".")
 EMAIL_HELP = ("I can draft candidate emails when an AI model is set up for the assistant. Without one, write the email on the "
@@ -648,12 +649,74 @@ def _ist_day(value) -> str:
     return moment.astimezone(IST).strftime("%d %b %Y") if moment.tzinfo else moment.strftime("%d %b %Y")
 
 
+FUNNEL = re.compile(r"\b(?:funnel|conversion(?:\s+rates?)?|time[- ]to[- ](?:hire|fill)|(?:offer\s+)?acceptance\s+rates?|"
+                    r"(?:hiring|recruit\w*)\s+(?:analytics|metrics|stats|statistics|kpis?|numbers)|analytics|drop[- ]?offs?|"
+                    r"sources?\s+of\s+(?:hires?|candidates|applicants|applications)|"
+                    r"where\s+do\s+(?:our\s+|the\s+)?(?:candidates|applicants|applications)\s+come\s+from)\b", re.I)
+FUNNEL_PERIOD = re.compile(r"\b(?:in\s+|for\s+|over\s+)?(?:the\s+)?(?:last|past|previous)\s+(\d{1,3})\s+(days?|weeks?|months?)\b|"
+                           r"\b(?:in\s+|for\s+|over\s+)?(?:the\s+)?(?:last|past|this)\s+(week|month|quarter|year)\b", re.I)
+PERIOD_DAYS = {"day": 1, "week": 7, "month": 30, "quarter": 90, "year": 365}
+
+
+def _funnel_days(head: str) -> tuple[int, str]:
+    match = FUNNEL_PERIOD.search(head)
+    if not match:
+        return 90, head
+    if match.group(1):
+        days = int(match.group(1)) * PERIOD_DAYS[match.group(2).lower().rstrip("s")]
+    else:
+        days = PERIOD_DAYS[match.group(3).lower()]
+    return min(max(days, 7), 730), (head[:match.start()] + head[match.end():]).strip()
+
+
+def _funnel_text(result: dict) -> str:
+    scope = f"for {result['job']['title']}" if result.get("job") else "all jobs"
+    lines = [f"Hiring funnel, applications from {result['date_from']} to {result['date_to']} ({scope}):"]
+    if not result["applications"]:
+        return lines[0] + " no applications in that period."
+    steps = []
+    for stage in result["stages"]:
+        rate = f" ({stage['from_previous']:g}%)" if stage.get("from_previous") is not None else ""
+        steps.append(f"{stage['label']} {stage['count']}{rate}")
+    lines.append("- " + " → ".join(steps) + f". Open: {result['open']}, rejected: {result['rejected']}.")
+    dropped = [f"{d['label'].lower()} {d['rejected']}" for d in result["drop_off"] if d["rejected"]]
+    if dropped:
+        lines.append("- Rejected after: " + ", ".join(dropped) + ".")
+    hire, first = result["time_to_hire"], result["time_to_first_interview"]
+    if hire["count"]:
+        lines.append(f"- Time to hire: median {hire['median_days']:g} days (average {hire['average_days']:g}, {hire['count']} hire(s)).")
+    if first["count"]:
+        lines.append(f"- Time to first interview: median {first['median_days']:g} days.")
+    offers = result["offers"]
+    if offers["sent"]:
+        rate = f"; acceptance rate {offers['acceptance_rate']:g}%" if offers["acceptance_rate"] is not None else ""
+        lines.append(f"- Offers: {offers['sent']} sent, {offers['accepted']} accepted, {offers['declined']} declined, "
+                     f"{offers['expired']} expired, {offers['waiting']} waiting{rate}.")
+    if result["sources"]:
+        lines.append("- Sources: " + ", ".join(f"{s['label']} {s['applications']} ({s['hired']} hired)" for s in result["sources"]) + ".")
+    for job in result.get("jobs", [])[:5]:
+        fill = f", filled in {job['time_to_fill_days']:g} days" if job.get("time_to_fill_days") is not None else ""
+        lines.append(f"- {job['title']}: {job['applications']} applications, {job['interviewed']} interviewed, "
+                     f"{job['hired']} hired{fill}.")
+    return "\n".join(lines)
+
+
+def _funnel_reply(turn: Turn, head: str) -> str:
+    days, rest = _funnel_days(head)
+    title = _job_title(rest)
+    if title and title.lower().strip(" .?") in ("all jobs", "all", "everything", "all roles", "all positions"):
+        title = None
+    return _funnel_text(turn.read("hiring_funnel", {"days": days, **({"job": title} if title else {})}))
+
+
 def _rules_recruitment(turn: Turn, message: str) -> str:
     head = split_reason(message)[0].strip()
     lower = head.lower()
     application = APPLICATION_ID.search(head)
     if re.match(r"\s*how (?:do|can|should|would) (?:i|we)\b", lower):  # asking how, not asking for it
         return RECRUITMENT_HELP
+    if FUNNEL.search(head):
+        return _funnel_reply(turn, head)
     if HIRE_WORDS.search(head):
         return _hire_reply(turn, head)
     if (OFFER_SEND.search(head) or OFFER_PREPARE.search(head) or OFFER_STATUS.search(head)) and not DECISION.search(head):

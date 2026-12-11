@@ -13,6 +13,8 @@ import GoogleSetupPage from "./pages/GoogleSetupPage";
 import PublicApplyPage from "./pages/PublicApplyPage";
 import EvaluationPage from "./pages/EvaluationPage";
 import OfferPage from "./pages/OfferPage";
+import ApplicationStatusPage from "./pages/ApplicationStatusPage";
+import HiringAnalyticsPage from "./pages/HiringAnalyticsPage";
 import EmployeesPage from "./pages/EmployeesPage";
 import EmployeeDetailPage from "./pages/EmployeeDetailPage";
 import EmployeeLayout from "./components/EmployeeLayout";
@@ -45,6 +47,7 @@ export default function App() {
     <Route key="apply" path="/apply/:publicToken" element={<PublicApplyPage />} />,
     <Route key="evaluate" path="/evaluate/:token" element={<EvaluationPage />} />,
     <Route key="offer" path="/offer" element={<OfferPage />} />,
+    <Route key="status" path="/application-status" element={<ApplicationStatusPage />} />,
     // Works signed in or out: an admin may open the link to check it, and it never signs anyone in.
     <Route key="reset" path="/reset-password" element={<ResetPasswordPage />} />,
   ];
@@ -79,6 +82,7 @@ export default function App() {
           <Route path="recruitment" element={<CandidatesPage />} />
           <Route path="recruitment/:applicationId" element={<CandidateDetailPage />} />
           <Route path="interviews" element={<InterviewsPage />} />
+          <Route path="hiring-analytics" element={<HiringAnalyticsPage />} />
           <Route path="employees" element={<EmployeesPage />} />
           <Route path="employees/:employeeId" element={<EmployeeDetailPage />} />
           <Route path="attendance" element={<AttendancePage />} />
